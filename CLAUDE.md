@@ -1,50 +1,65 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+## Proje
+Akson, yerel bir Docker ve servis kontrol paneli. Konteynerleri listeler, canlı log ve CPU/RAM gösterir.
+Git reposundan imaj derleyip yayınlar, Traefik ile alan adı yönlendirir.
+Arka yüz: Go (chi, Docker Engine SDK, SQLite `modernc.org/sqlite`).
+Ön yüz: React 19, Vite, Tailwind v4, framer-motion, three. README ve arayüz metinleri Türkçe.
 
-## Project
+## Komutlar (kök dizinden)
+- `npm run dev`: `scripts/dev.sh` ile Go arka yüz :3001, Vite :5173. Docker'a ulaşamazsa arka yüz açılmaz.
+- `npm run test:backend`: `go test ./...`. Docker çalışıyorsa bazı testler gerçek konteyner ve ağ oluşturur, yoksa `t.Skip`.
+- Tek test: `cd backend && go test ./internal/api -run TestGitSource -v`
+- `cd backend && go vet ./...`
+- `cd frontend && npm ci && npm run lint && npm run build`. `build` = `tsc -b && vite build`, tip kontrolü budur.
+- Ön yüz test paketi yok.
+- `docker compose up -d --build`: tek konteyner kurulum, arayüz ve API `127.0.0.1:3001`.
+- CI (`.github/workflows/ci.yml`): backend vet+test, frontend lint+build, `docker build`.
+- Gerekenler: Go, Node.js, git, Docker.
 
-Akson is a local Docker + service control panel (container list, live logs/stats, Git→Dockerfile build & deploy, Traefik routing). Go backend in `backend/`, React/Vite frontend in `frontend/`. The README and user-facing strings are in Turkish.
+## Yapı
+- `backend/cmd/server/main.go`: env okur, SQLite açar, Docker'a ping atar (başarısızsa çıkar), `akson-bridge` ağını kurar.
+- `backend/internal/api`:
+  - `routes.go`: tüm rotalar
+  - `deploy_runner.go`: `runDeploy`, tüm dağıtımların tek yolu
+  - `galaxy.go`: branch listeleme ve yeniden dağıtma
+  - `helpers.go`: yanıt yardımcıları
+- `backend/internal/`:
+  - `docker`: SDK sarmalayıcı
+  - `db`: şema `schema.go`'da
+  - `git`: sistem `git` komutunu çalıştırır
+  - `detect`: Dockerfile yoksa üretir
+  - `proxy`: Traefik etiketleri ve ağ
+  - `redact`: gizli bilgileri maskeler
+- `frontend/src`:
+  - `api/client.ts`: tüm API çağrıları ve tipleri
+  - `App.tsx`: üst seviye state
+  - `components/views/`: her sekme bir dosya
+  - `components/deploy/`: dağıtım ilerlemesi ve sonuç kartları
 
-## Commands
+## Kurallar ve kalıplar
+- API yanıtları `respond` / `errorResponse` / `okResponse` ile yazılır.
+- Uzun işlemler NDJSON akışıdır (`streamDeployRun`). Log ve istatistik SSE ile gelir.
+- Her dağıtım sonucu (başarılı ya da başarısız) `deployments` tablosuna yazılır.
+- Konteyner yeniden kurulurken `docker.ConfigFromInspect` + `docker.UserEnv` kullanılır. Ayarlar korunur, imajdan gelen ENV taşınmaz.
+- Yalnızca `akson.managed=true` etiketli konteynerler değiştirilir veya silinir.
+- JSON alanları snake_case. `client.ts` tipleri Go etiketleriyle aynı adları kullanır.
+- Backend veya Docker yoksa arayüz demo moduna geçer. Arayüz değişiklikleri iki modda da çalışmalı.
+- Env: `PORT`, `HOST`, `DB_PATH`, `AKSON_PUBLISH_IP`, `STATIC_DIR`, `ACME_EMAIL`, `AKSON_TOKEN`.
+- Backend hata metinleri İngilizce. Arayüz bunları `deploy/deployModel.ts` içindeki `friendlyError` ile Türkçeye çevirir.
 
-From the repo root:
+## Dikkat
+- Güvenlik varsayılanları bilerek seçildi: `HOST` ve yayın IP'si `127.0.0.1`, compose portu loopback, `--api.insecure` kaldırıldı. Sormadan gevşetme.
+- Git URL'lerindeki şifreler ve ENV değerleri DB'ye maskelenerek yazılır (`internal/redact`). Bu adımı atlama.
+- Domain ve path Traefik kuralına girmeden önce `proxy.ValidateRoute` ile doğrulanır.
+- `CREATE TABLE IF NOT EXISTS` mevcut tabloları güncellemez. Kolon eklemek eski veritabanları için ayrı bir migration ister.
+- Canlı Docker testleri bu makinedeki Docker'ı kullanır: konteyner açar, imaj çeker (ör. `nginx:alpine` güncellenebilir).
+- `Dockerfile` base imajları digest ile sabitlenmiş. Bilerek güncelle.
 
-- `npm run dev` — runs `scripts/dev.sh`: Go backend on :3001 and Vite on :5173 together (Ctrl+C stops both). The script finds `go` on PATH or in `~/.local/go/bin`, `/tmp/go/bin`, `/usr/local/go/bin`.
-- `npm run dev:backend` / `npm run dev:frontend` — run one side only.
-- `npm run test:backend` — `go test ./...` in `backend/`.
-- `docker compose up -d --build` — single-container install: the root `Dockerfile` builds the frontend and backend into one image that serves the UI and API on :3001 and talks to the host Docker via the mounted socket.
-
-Backend (`cd backend`):
-- Run a single test: `go test ./internal/docker -run TestCalculateStats_Math -v`
-- Tests that need a live Docker daemon (deploy, containers, logs, stats, proxy network) call `t.Skip` when the daemon can't be reached. If Docker is running they create real containers and networks.
-- Env vars: `PORT` (default 3001), `DB_PATH` (default `./data/akson.db`), `HOST` (default `127.0.0.1`; the Docker image sets `0.0.0.0`), `AKSON_PUBLISH_IP` (default `127.0.0.1`; host IP new deployments publish ports on), `STATIC_DIR` (optional; serves the built frontend, used by the Docker image), `ACME_EMAIL` (optional, Traefik Let's Encrypt), `AKSON_TOKEN` (optional; when set, `/api/v1` requires `Authorization: Bearer <token>` or `?token=`).
-- The server exits at startup if it can't ping the Docker daemon.
-
-Frontend (`cd frontend`):
-- `npm run build` — `tsc -b && vite build` (this is the type check).
-- `npm run lint` — oxlint (config in `.oxlintrc.json`). There is no frontend test suite.
-
-## Architecture
-
-**Backend** (`backend/`, Go module `akson`, chi router):
-- `cmd/server/main.go` wires everything: opens SQLite (`internal/db`, pure-Go `modernc.org/sqlite`, WAL mode, schema in `schema.go` applied with `CREATE IF NOT EXISTS`), connects the Docker client, makes sure the `akson-bridge` network exists, then starts the HTTP server. `WriteTimeout` is 0 on purpose so SSE streams aren't cut off.
-- `internal/api`: `routes.go` lists all routes under `/api/v1` plus `/health`. `handlers.go` holds the `Server` struct (db, docker, networkMgr). Write responses with the `respond`/`errorResponse`/`okResponse` helpers in `helpers.go`. CORS allows only the localhost dev/preview origins.
-- `internal/docker`: wraps the Docker Engine SDK. Container CRUD and actions, `DeployContainer` (pull, falling back to a locally cached image, then create with ports/limits/network/labels, then start), `BuildImage` (tars a directory and builds it), and log/stats streaming that returns `(<-chan T, <-chan error)` pairs.
-- `internal/git`: `CloneRepo` runs the system `git` binary via `exec.CommandContext`, so `git` must be installed.
-- `internal/proxy`: `akson-bridge` network management and Traefik label generation (`GenerateLabels`, `SanitizeName`).
-
-**Deploy flow** (`handleDeployContainer`, used by both `POST /containers/deploy` and `POST /deployments`): if `git_url` is set, it clones into a temp dir (if the repo has no Dockerfile, `internal/detect` generates `Dockerfile.akson` for Node/Python/Go/static projects), builds the image as `akson/<name>:latest`, then deploys it. Otherwise it deploys `image` directly. Every outcome, success or failure, is recorded as a row in the `deployments` table, and the step logs are returned in the response.
-
-**Live deploy**: `POST /api/v1/deployments/stream` runs the same `runDeploy` (`internal/api/deploy_runner.go`) as the JSON endpoints and streams NDJSON `DeployEvent`s (step/log/result/error); the deploy keeps running if the client disconnects.
-
-**Galaxy**: git deploys label the container `akson.git.url` (credentials masked), `akson.git.branch`, `akson.git.commit` and optionally `akson.git.dockerfile`. `GET /containers/{id}/branches` lists the repo's branches with `git ls-remote` (URL taken from the label, public repos only); `POST /containers/{id}/redeploy-branch` rebuilds from another branch through `runDeploy`, keeping ports/limits/network/Traefik labels and only user-set env vars (`docker.UserEnv`). The UI is `components/views/GalaxyView.tsx` + `components/three/GalaxyScene3D.tsx`, with demo data when the backend is unreachable.
-
-**Settings**: `GET /api/v1/system` reports Docker version, unused (dangling) images, Traefik, and whether `AKSON_TOKEN`/`ACME_EMAIL` are set (never their values). `POST /api/v1/system/prune-images` removes dangling images only. These env settings are read-only in the UI; they are changed in `docker-compose.yml`.
-
-**Streaming**: logs and stats go over Server-Sent Events (`/containers/{id}/logs/stream`, `/containers/{id}/stats/stream`). The frontend reads them with `EventSource` in `src/api/client.ts`.
-
-**Frontend** (`frontend/src`, React 19, Tailwind v4 via `@tailwindcss/vite`, framer-motion, lucide-react):
-- `api/client.ts` holds all backend calls and the API types (snake_case, matching Go JSON tags). `mapApiContainerToItem` converts them to the UI's `ContainerItem` (`types/container.ts`). `API_BASE` is `''`, and the Vite dev server proxies `/api` and `/health` to `localhost:3001`.
-- `App.tsx` owns the top-level state (active tab, container list, modals, toasts). On mount it calls `/health`. If the backend or Docker is unreachable, the UI switches to **demo mode** (`dockerStatus: 'demo'`, `isLiveBackend: false`) instead of failing, so UI changes need to work in both modes.
-- Each tab (dashboard/galaxy/deploy/storage/logs/network/settings) is rendered by a switch in `App.tsx` that picks a component from `components/views/`. Dashboard sub-panels live in `components/dashboard/`.
+## Çalışma kuralları
+- Türkçe, kısa ve eleştirel ol.
+- Belirsizse sor. Büyük işlerde önce plan sun.
+- En basit çözümü uygula. İstenmeyen değişiklik yapma.
+- Değişiklikten sonra test et. Çalıştırmadığın şeye "çalışıyor" deme.
+- Silme, migration, deploy, commit ve push öncesi onay al.
+- Gizli anahtarları koda yazma.
