@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
-import { AlertTriangle, Check, Copy, ExternalLink, LayoutDashboard, RotateCcw } from 'lucide-react';
+import { AlertTriangle, Check, Copy, ExternalLink, History, LayoutDashboard, RotateCcw } from 'lucide-react';
 import { snappySpring } from '../../utils/motion';
 import { friendlyError } from './deployModel';
 
@@ -8,11 +8,13 @@ interface SuccessProps {
   name: string;
   url?: string;
   demo: boolean;
+  /** The run restored an earlier version instead of deploying a new one. */
+  rolledBack?: boolean;
   onRedeploy: () => void;
   onDashboard: () => void;
 }
 
-export const DeploySuccess: React.FC<SuccessProps> = ({ name, url, demo, onRedeploy, onDashboard }) => {
+export const DeploySuccess: React.FC<SuccessProps> = ({ name, url, demo, rolledBack, onRedeploy, onDashboard }) => {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     if (!url) return;
@@ -37,7 +39,9 @@ export const DeploySuccess: React.FC<SuccessProps> = ({ name, url, demo, onRedep
           <Check className="w-5 h-5" strokeWidth={3} />
         </div>
         <div className="min-w-0">
-          <h2 className="text-base font-bold">{demo ? 'Demo tamamlandı' : 'Uygulaman yayında'}</h2>
+          <h2 className="text-base font-bold">
+            {demo ? 'Demo tamamlandı' : rolledBack ? 'Eski sürüme dönüldü, uygulaman yayında' : 'Uygulaman yayında'}
+          </h2>
           <p className="text-xs text-zinc-400 truncate">{name}</p>
         </div>
       </div>
@@ -102,9 +106,11 @@ export const DeploySuccess: React.FC<SuccessProps> = ({ name, url, demo, onRedep
 interface ErrorProps {
   message: string;
   onRetry: () => void;
+  /** Set when the app has an earlier working version to go back to. */
+  onRollback?: () => void;
 }
 
-export const DeployError: React.FC<ErrorProps> = ({ message, onRetry }) => {
+export const DeployError: React.FC<ErrorProps> = ({ message, onRetry, onRollback }) => {
   const info = friendlyError(message);
   return (
     <motion.div
@@ -124,13 +130,33 @@ export const DeployError: React.FC<ErrorProps> = ({ message, onRetry }) => {
           <p className="text-[13px] font-mono text-zinc-400 break-words">{message}</p>
         </div>
       </div>
-      <button
-        type="button"
-        onClick={onRetry}
-        className="inline-flex items-center gap-1.5 text-xs font-semibold bg-white text-black rounded-xl px-4 py-2 hover:bg-zinc-200 transition cursor-pointer"
-      >
-        <RotateCcw className="w-3.5 h-3.5" /> Düzenle ve tekrar dene
-      </button>
+      {onRollback && (
+        <p className="text-sm text-zinc-200">
+          Bu uygulamanın daha önce çalışan bir sürümü kayıtlı. Tek tıkla ona dönebilirsin.
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {onRollback && (
+          <button
+            type="button"
+            onClick={onRollback}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold bg-white text-black rounded-xl px-4 py-2 hover:bg-zinc-200 transition cursor-pointer"
+          >
+            <History className="w-3.5 h-3.5" /> Son çalışan sürüme dön
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={onRetry}
+          className={`inline-flex items-center gap-1.5 text-xs font-semibold rounded-xl px-4 py-2 transition cursor-pointer ${
+            onRollback
+              ? 'bg-zinc-900 text-white border border-zinc-600 hover:bg-zinc-800'
+              : 'bg-white text-black hover:bg-zinc-200'
+          }`}
+        >
+          <RotateCcw className="w-3.5 h-3.5" /> Düzenle ve tekrar dene
+        </button>
+      </div>
     </motion.div>
   );
 };

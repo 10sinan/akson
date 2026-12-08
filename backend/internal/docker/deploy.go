@@ -25,6 +25,9 @@ type DeployConfig struct {
 	CPULimit      float64           `json:"cpu_limit"`
 	NetworkName   string            `json:"network_name"`
 	RestartPolicy string            `json:"restart_policy"`
+	// LocalImage skips pulling: the image was built or kept by Akson and only exists
+	// locally. Pulling it could fetch an unrelated image of the same name from a registry.
+	LocalImage bool `json:"-"`
 }
 
 // DeployResult represents the created container and deployment logs.
@@ -52,19 +55,26 @@ func (c *Client) DeployContainer(ctx context.Context, cfg DeployConfig) (*Deploy
 	}
 
 	// 1. Pull Image (with graceful fallback if image is already present locally)
-	deployLogs = append(deployLogs, fmt.Sprintf("Pulling image %s...", imageRef))
-	pullReader, err := c.cli.ImagePull(ctx, imageRef, image.PullOptions{})
-	if err != nil {
-		// Check if image exists locally before failing
-		if _, _, inspectErr := c.cli.ImageInspectWithRaw(ctx, imageRef); inspectErr == nil {
-			deployLogs = append(deployLogs, fmt.Sprintf("Using cached local image %s (pull fallback: %v)", imageRef, err))
-		} else {
-			return nil, fmt.Errorf("failed to pull image %s: %w", imageRef, err)
+	if cfg.LocalImage {
+		if _, _, err := c.cli.ImageInspectWithRaw(ctx, imageRef); err != nil {
+			return nil, fmt.Errorf("local image %s not found: %w", imageRef, err)
 		}
+		deployLogs = append(deployLogs, fmt.Sprintf("Using local image %s", imageRef))
 	} else {
-		defer pullReader.Close()
-		_, _ = io.Copy(io.Discard, pullReader)
-		deployLogs = append(deployLogs, fmt.Sprintf("Image %s ready", imageRef))
+		deployLogs = append(deployLogs, fmt.Sprintf("Pulling image %s...", imageRef))
+		pullReader, err := c.cli.ImagePull(ctx, imageRef, image.PullOptions{})
+		if err != nil {
+			// Check if image exists locally before failing
+			if _, _, inspectErr := c.cli.ImageInspectWithRaw(ctx, imageRef); inspectErr == nil {
+				deployLogs = append(deployLogs, fmt.Sprintf("Using cached local image %s (pull fallback: %v)", imageRef, err))
+			} else {
+				return nil, fmt.Errorf("failed to pull image %s: %w", imageRef, err)
+			}
+		} else {
+			defer pullReader.Close()
+			_, _ = io.Copy(io.Discard, pullReader)
+			deployLogs = append(deployLogs, fmt.Sprintf("Image %s ready", imageRef))
+		}
 	}
 
 	// 2. Prepare Port Mappings

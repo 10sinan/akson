@@ -56,6 +56,8 @@ type deployRun struct {
 	logs  []string
 	depID string
 	now   time.Time
+	// rollbackOf is the deployment being restored, when this run is a rollback.
+	rollbackOf string
 }
 
 func (d *deployRun) log(line string) {
@@ -69,7 +71,7 @@ func (d *deployRun) step(name, status, detail string) {
 
 // fail records the failed deployment, reports the failing step and returns the error.
 func (d *deployRun) fail(step string, code int, msg string, cause error, name, image, commit, branch string) error {
-	d.s.recordFailedDeployment(d.depID, name, image, commit, branch, d.logs, cause, d.now)
+	d.s.recordFailedDeployment(d.depID, name, image, commit, branch, d.rollbackOf, d.logs, cause, d.now)
 	d.step(step, "error", msg)
 	return &deployError{code: code, msg: msg}
 }
@@ -80,7 +82,10 @@ func (s *Server) runDeploy(ctx context.Context, req DeployContainerRequest, emit
 	if emit == nil {
 		emit = func(DeployEvent) {}
 	}
-	d := &deployRun{s: s, emit: emit, depID: fmt.Sprintf("dep-%d", time.Now().UnixMilli()), now: time.Now().UTC()}
+	d := &deployRun{s: s, emit: emit, depID: fmt.Sprintf("dep-%d", time.Now().UnixMilli()), now: time.Now().UTC(), rollbackOf: req.RollbackOf}
+	if req.RollbackOf != "" {
+		d.log(fmt.Sprintf("Rolling back to the earlier version %s (commit %s).", req.RollbackOf, shortCommit(req.CommitHash)))
+	}
 
 	// Domain and path prefix end up inside a Traefik rule: reject anything that is not a
 	// plain host name / path before doing any work.
@@ -197,6 +202,7 @@ func (s *Server) runDeploy(ctx context.Context, req DeployContainerRequest, emit
 		d.log(fmt.Sprintf("Successfully built image %s", builtTag))
 		d.step(StepBuild, "done", builtTag)
 		req.Image = builtTag
+		req.LocalImage = true
 
 		// Remember where the image came from, so the Galaxy view can list the repo's
 		// branches and redeploy another one. Credentials never go into labels.
@@ -271,6 +277,10 @@ func (s *Server) runDeploy(ctx context.Context, req DeployContainerRequest, emit
 		commit = "latest"
 	}
 
+	// Mark the container with this deployment, so the version history knows which
+	// version is running.
+	req.Labels[LabelDeployID] = d.depID
+
 	// Pull (or use the image just built), create, network and start.
 	isGit := strings.TrimSpace(req.GitURL) != ""
 	if !isGit {
@@ -298,6 +308,17 @@ func (s *Server) runDeploy(ctx context.Context, req DeployContainerRequest, emit
 		return nil, d.fail(StepStart, http.StatusInternalServerError, crashErr.Error(), crashErr, req.Name, req.Image, commit, branch)
 	}
 	d.step(StepStart, "done", shortCommit(result.Container.ID))
+
+	// Keep a copy of this version's image so it can be rolled back to later.
+	snapshot := ""
+	if s.db != nil {
+		tag, err := s.snapshotImage(ctx, req.Name, result.Container.ID, d.depID)
+		if err != nil {
+			d.log("Could not keep a copy of this version for rollback: " + err.Error())
+		} else {
+			snapshot = tag
+		}
+	}
 	result.Logs = d.logs
 
 	if s.db != nil {
@@ -324,7 +345,12 @@ func (s *Server) runDeploy(ctx context.Context, req DeployContainerRequest, emit
 			LogExcerpt:  strings.Join(d.logs, "\n"),
 			TriggeredAt: d.now,
 			CompletedAt: &d.now,
+			Image:       snapshot,
+			RollbackOf:  req.RollbackOf,
 		})
+		if snapshot != "" {
+			s.pruneSnapshots(ctx, req.Name)
+		}
 	}
 
 	d.step(StepReady, "done", accessURL(&result.Container))

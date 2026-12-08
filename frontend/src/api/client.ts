@@ -103,6 +103,27 @@ export interface ApiBranchesResponse {
   branches: ApiBranch[];
 }
 
+/** One deployment of an app (GET /containers/{id}/versions), newest first. */
+export interface ApiVersion {
+  id: string;
+  service_id: string;
+  commit_hash: string;
+  branch: string;
+  status: 'success' | 'failed' | string;
+  triggered_at: string;
+  completed_at?: string;
+  image?: string;
+  rollback_of?: string;
+  current: boolean;
+  can_rollback: boolean;
+}
+
+export interface ApiVersionsResponse {
+  app: string;
+  current_id: string;
+  versions: ApiVersion[];
+}
+
 const API_BASE = '';
 
 /**
@@ -496,6 +517,39 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ branch }),
+      signal,
+    });
+    await readDeployStream(res, onEvent);
+  },
+
+  /**
+   * Lists an app's recent versions (deployments) and which ones can be restored.
+   */
+  async fetchVersions(id: string): Promise<ApiVersionsResponse> {
+    const res = await apiFetch(`${API_BASE}/api/v1/containers/${encodeURIComponent(id)}/versions`, {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || `Versions failed with HTTP ${res.status}`);
+    }
+    return res.json();
+  },
+
+  /**
+   * Restores an earlier version of an app from its kept image, streaming progress like
+   * deployStream. Without deploymentId the newest version that can be restored is used.
+   */
+  async rollback(
+    id: string,
+    deploymentId: string | undefined,
+    onEvent: (ev: DeployEvent) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const res = await apiFetch(`${API_BASE}/api/v1/containers/${encodeURIComponent(id)}/rollback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(deploymentId ? { deployment_id: deploymentId } : {}),
       signal,
     });
     await readDeployStream(res, onEvent);

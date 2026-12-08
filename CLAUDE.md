@@ -23,6 +23,7 @@ Arka yüz: Go (chi, Docker Engine SDK, SQLite `modernc.org/sqlite`).
   - `routes.go`: tüm rotalar
   - `deploy_runner.go`: `runDeploy`, tüm dağıtımların tek yolu
   - `galaxy.go`: branch listeleme ve yeniden dağıtma
+  - `rollback.go`: sürüm geçmişi ve eski sürüme dönme. Her başarılı dağıtımın imajı `akson/<ad>:<deployment id>` olarak saklanır (son 5).
   - `helpers.go`: yanıt yardımcıları
 - `backend/internal/`:
   - `docker`: SDK sarmalayıcı
