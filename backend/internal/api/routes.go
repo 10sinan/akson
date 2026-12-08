@@ -45,6 +45,8 @@ func (s *Server) NewRouter() http.Handler {
 			r.Put("/{id}/env", s.handleUpdateEnv)
 			r.Get("/{id}/branches", s.handleListBranches)
 			r.Post("/{id}/redeploy-branch", s.handleRedeployBranch)
+			r.Get("/{id}/versions", s.handleListVersions)
+			r.Post("/{id}/rollback", s.handleRollback)
 			r.Post("/{id}/actions/{action}", s.handleContainerAction)
 			r.Get("/{id}/stats", s.handleContainerStats)
 			r.Get("/{id}/logs/stream", s.handleStreamLogs)

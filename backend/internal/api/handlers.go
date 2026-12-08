@@ -73,13 +73,16 @@ type DeployContainerRequest struct {
 	GitURL     string `json:"git_url,omitempty"`
 	GitBranch  string `json:"git_branch,omitempty"`
 	Dockerfile string `json:"dockerfile,omitempty"`
+	// RollbackOf is set by the rollback endpoint (never from JSON): the deployment whose
+	// kept image is being deployed again.
+	RollbackOf string `json:"-"`
 }
 
 // recordFailedDeployment stores a failed deployment in the history.
 // deployments.service_id is a foreign key to services, so when this name has never been
 // deployed before, a service row with status "failed" is created first; otherwise the
 // insert is rejected. An existing service row is left untouched (its container may still run).
-func (s *Server) recordFailedDeployment(depID, name, image, commit, branch string, stepLogs []string, deployErr error, triggeredAt time.Time) {
+func (s *Server) recordFailedDeployment(depID, name, image, commit, branch, rollbackOf string, stepLogs []string, deployErr error, triggeredAt time.Time) {
 	if s.db == nil {
 		return
 	}
@@ -105,6 +108,7 @@ func (s *Server) recordFailedDeployment(depID, name, image, commit, branch strin
 		LogExcerpt:  excerpt,
 		TriggeredAt: triggeredAt,
 		CompletedAt: &completedAt,
+		RollbackOf:  rollbackOf,
 	}); err != nil {
 		log.Printf("⚠️  could not record failed deployment %s: %v", depID, err)
 	}

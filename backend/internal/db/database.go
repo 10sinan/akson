@@ -60,6 +60,11 @@ func New(dbPath string) (*DB, error) {
 		return nil, fmt.Errorf("failed to initialize schema: %w", err)
 	}
 
+	if err := db.migrate(); err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("failed to migrate schema: %w", err)
+	}
+
 	if err := db.scrubStoredSecrets(); err != nil {
 		conn.Close()
 		return nil, fmt.Errorf("failed to scrub stored secrets: %w", err)
@@ -146,6 +151,25 @@ func (db *DB) DeleteService(id string) error {
 	return err
 }
 
+// deploymentColumns is the column list every deployment query reads, in scanDeployment order.
+const deploymentColumns = `id, service_id, commit_hash, branch, status, log_excerpt, triggered_at, completed_at, image, rollback_of`
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanDeployment(r rowScanner) (Deployment, error) {
+	var d Deployment
+	var completedAt sql.NullTime
+	if err := r.Scan(&d.ID, &d.ServiceID, &d.CommitHash, &d.Branch, &d.Status, &d.LogExcerpt, &d.TriggeredAt, &completedAt, &d.Image, &d.RollbackOf); err != nil {
+		return d, err
+	}
+	if completedAt.Valid {
+		d.CompletedAt = &completedAt.Time
+	}
+	return d, nil
+}
+
 // ListDeployments returns recent deployment events. If serviceID is provided, it filters by service.
 func (db *DB) ListDeployments(serviceID string, limit int) ([]Deployment, error) {
 	if limit <= 0 {
@@ -156,10 +180,10 @@ func (db *DB) ListDeployments(serviceID string, limit int) ([]Deployment, error)
 	var err error
 
 	if serviceID != "" {
-		query := `SELECT id, service_id, commit_hash, branch, status, log_excerpt, triggered_at, completed_at FROM deployments WHERE service_id = ? ORDER BY triggered_at DESC LIMIT ?`
+		query := `SELECT ` + deploymentColumns + ` FROM deployments WHERE service_id = ? ORDER BY triggered_at DESC LIMIT ?`
 		rows, err = db.conn.Query(query, serviceID, limit)
 	} else {
-		query := `SELECT id, service_id, commit_hash, branch, status, log_excerpt, triggered_at, completed_at FROM deployments ORDER BY triggered_at DESC LIMIT ?`
+		query := `SELECT ` + deploymentColumns + ` FROM deployments ORDER BY triggered_at DESC LIMIT ?`
 		rows, err = db.conn.Query(query, limit)
 	}
 
@@ -170,17 +194,25 @@ func (db *DB) ListDeployments(serviceID string, limit int) ([]Deployment, error)
 
 	var list []Deployment
 	for rows.Next() {
-		var d Deployment
-		var completedAt sql.NullTime
-		if err := rows.Scan(&d.ID, &d.ServiceID, &d.CommitHash, &d.Branch, &d.Status, &d.LogExcerpt, &d.TriggeredAt, &completedAt); err != nil {
+		d, err := scanDeployment(rows)
+		if err != nil {
 			return nil, err
-		}
-		if completedAt.Valid {
-			d.CompletedAt = &completedAt.Time
 		}
 		list = append(list, d)
 	}
 	return list, rows.Err()
+}
+
+// GetDeployment returns one deployment, or nil when the id is unknown.
+func (db *DB) GetDeployment(id string) (*Deployment, error) {
+	d, err := scanDeployment(db.conn.QueryRow(`SELECT `+deploymentColumns+` FROM deployments WHERE id = ?`, id))
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &d, nil
 }
 
 // CreateDeployment registers a new deployment run.
@@ -189,8 +221,15 @@ func (db *DB) CreateDeployment(d *Deployment) error {
 	if d.TriggeredAt.IsZero() {
 		d.TriggeredAt = time.Now().UTC()
 	}
-	query := `INSERT INTO deployments (id, service_id, commit_hash, branch, status, log_excerpt, triggered_at, completed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-	_, err := db.conn.Exec(query, d.ID, d.ServiceID, d.CommitHash, d.Branch, d.Status, d.LogExcerpt, d.TriggeredAt, d.CompletedAt)
+	query := `INSERT INTO deployments (` + deploymentColumns + `) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	_, err := db.conn.Exec(query, d.ID, d.ServiceID, d.CommitHash, d.Branch, d.Status, d.LogExcerpt, d.TriggeredAt, d.CompletedAt, d.Image, d.RollbackOf)
+	return err
+}
+
+// ClearDeploymentImage forgets the kept image of a deployment (after it was removed),
+// so it is no longer offered as a rollback target.
+func (db *DB) ClearDeploymentImage(id string) error {
+	_, err := db.conn.Exec(`UPDATE deployments SET image = '' WHERE id = ?`, id)
 	return err
 }
 
@@ -226,6 +265,46 @@ func (db *DB) SetSetting(key, val string) error {
 	`
 	_, err := db.conn.Exec(query, key, val, time.Now().UTC())
 	return err
+}
+
+// migrate adds the columns in addedColumns that a database created by an older version
+// does not have yet. It is idempotent and runs on every start.
+func (db *DB) migrate() error {
+	for _, c := range addedColumns {
+		exists, err := db.hasColumn(c.table, c.column)
+		if err != nil {
+			return err
+		}
+		if exists {
+			continue
+		}
+		if _, err := db.conn.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", c.table, c.column, c.ddl)); err != nil {
+			return fmt.Errorf("add column %s.%s: %w", c.table, c.column, err)
+		}
+	}
+	return nil
+}
+
+func (db *DB) hasColumn(table, column string) (bool, error) {
+	rows, err := db.conn.Query(fmt.Sprintf("PRAGMA table_info(%s)", table))
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			cid, notNull, pk int
+			name, typ        string
+			dflt             sql.NullString
+		)
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err != nil {
+			return false, err
+		}
+		if name == column {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 // scrubStoredSecrets masks secrets written by older versions: environment variable

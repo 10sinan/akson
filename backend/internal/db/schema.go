@@ -25,6 +25,11 @@ type Deployment struct {
 	LogExcerpt  string     `json:"log_excerpt"`
 	TriggeredAt time.Time  `json:"triggered_at"`
 	CompletedAt *time.Time `json:"completed_at,omitempty"`
+	// Image is the local tag (akson/<name>:<deployment id>) kept for rolling back to this
+	// version; empty when the deployment failed or its copy was removed.
+	Image string `json:"image,omitempty"`
+	// RollbackOf is the id of the deployment this one rolled back to, if it was a rollback.
+	RollbackOf string `json:"rollback_of,omitempty"`
 }
 
 // Setting represents a key-value system configuration entry.
@@ -57,6 +62,8 @@ CREATE TABLE IF NOT EXISTS deployments (
     log_excerpt TEXT NOT NULL DEFAULT '',
     triggered_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     completed_at DATETIME,
+    image TEXT NOT NULL DEFAULT '',
+    rollback_of TEXT NOT NULL DEFAULT '',
     FOREIGN KEY(service_id) REFERENCES services(id) ON DELETE CASCADE
 );
 
@@ -70,3 +77,9 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 `
 
+// addedColumns lists columns added to existing tables after their first release.
+// Databases created by older versions get them through ALTER TABLE at startup.
+var addedColumns = []struct{ table, column, ddl string }{
+	{"deployments", "image", "TEXT NOT NULL DEFAULT ''"},
+	{"deployments", "rollback_of", "TEXT NOT NULL DEFAULT ''"},
+}
