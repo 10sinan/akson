@@ -281,16 +281,33 @@ export function App() {
     }
   };
 
-  const handleEnvSaved = async (name: string) => {
+  // A recreated container gets a new id: reload the list and keep it selected by name.
+  const refreshAndSelect = async (name: string): Promise<boolean> => {
     try {
       const liveList = await api.fetchContainers();
       setContainers(liveList);
       const fresh = liveList.find((c) => c.name === name);
       if (fresh) setSelectedId(fresh.id);
-      addToast({ type: 'success', title: 'ENV Güncellendi', description: `${name} yeni değişkenlerle yeniden oluşturuldu.` });
+      return true;
     } catch {
-      // list refresh failed; the user can refresh manually
+      return false; // list refresh failed; the user can refresh manually
     }
+  };
+
+  const handleEnvSaved = async (name: string) => {
+    if (await refreshAndSelect(name)) {
+      addToast({ type: 'success', title: 'ENV Güncellendi', description: `${name} yeni değişkenlerle yeniden oluşturuldu.` });
+    }
+  };
+
+  const handleRolledBack = async (name: string) => {
+    const live = isLiveBackend && dockerStatus === 'online';
+    if (live) await refreshAndSelect(name);
+    addToast({
+      type: 'success',
+      title: live ? 'Geri Alındı' : 'Demo: Geri Alındı',
+      description: `${name} seçilen eski sürüme döndü.`,
+    });
   };
 
   const handleRefresh = async () => {
@@ -547,6 +564,8 @@ export function App() {
                               onClose={() => setIsDetailOpen(false)}
                               onOpenAiAnalyze={() => setIsAiOpen(true)}
                               onEnvSaved={handleEnvSaved}
+                              onRolledBack={handleRolledBack}
+                              live={isLiveBackend && dockerStatus === 'online'}
                             />
                           ) : (
                             <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-8 text-center space-y-4 shadow-xl">
@@ -739,7 +758,9 @@ export function App() {
                             onAction={handleAction}
                             onClose={() => setIsDetailOpen(false)}
                             onOpenAiAnalyze={() => setIsAiOpen(true)}
-                              onEnvSaved={handleEnvSaved}
+                            onEnvSaved={handleEnvSaved}
+                            onRolledBack={handleRolledBack}
+                            live={isLiveBackend && dockerStatus === 'online'}
                           />
                         </motion.section>
                       )}

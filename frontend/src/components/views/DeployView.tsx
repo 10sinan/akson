@@ -8,7 +8,7 @@ import { api, mapApiContainerToItem } from '../../api/client';
 import type { DeployContainerRequest, DeployEvent } from '../../api/client';
 import { DeployProgress } from '../deploy/DeployProgress';
 import { DeployError, DeploySuccess } from '../deploy/DeployResult';
-import { GIT_STEPS, IMAGE_STEPS, KIND_LABELS } from '../deploy/deployModel';
+import { GIT_STEPS, IMAGE_STEPS, KIND_LABELS, ROLLBACK_STEPS } from '../deploy/deployModel';
 import type { StepState } from '../deploy/deployModel';
 
 interface DeployViewProps {
@@ -75,6 +75,9 @@ export const DeployView: React.FC<DeployViewProps> = ({ onDeploySuccess, onNavig
   const [resultUrl, setResultUrl] = useState<string | undefined>();
   const [errorMessage, setErrorMessage] = useState('');
   const [deployedName, setDeployedName] = useState('');
+  const [rollingBack, setRollingBack] = useState(false);
+  // After a failed deploy: does this app have an earlier working version to go back to?
+  const [canRollback, setCanRollback] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const demoTimers = useRef<number[]>([]);
 
@@ -85,6 +88,22 @@ export const DeployView: React.FC<DeployViewProps> = ({ onDeploySuccess, onNavig
     },
     []
   );
+
+  useEffect(() => {
+    if (phase !== 'error' || !isLiveBackend || !deployedName) return;
+    let cancelled = false;
+    api
+      .fetchVersions(deployedName)
+      .then((res) => {
+        if (!cancelled) setCanRollback(res.versions.some((v) => v.can_rollback));
+      })
+      .catch(() => {
+        // a first deploy that failed has no container: nothing to go back to
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [phase, isLiveBackend, deployedName]);
 
   const busy = phase === 'running';
   const effectiveName =
@@ -153,17 +172,68 @@ export const DeployView: React.FC<DeployViewProps> = ({ onDeploySuccess, onNavig
     demoTimers.current.push(window.setTimeout(() => setPhase('success'), 350 * (events.length + 1)));
   };
 
-  const handleDeploy = async () => {
-    if (!canDeploy) return;
-    soundManager.playClick();
-    const name = effectiveName;
-    setRunMode(mode);
+  // Clears the progress view for a new run.
+  const startRun = () => {
     setPhase('running');
     setStepStates({});
     setStepDetails({});
     setLogs([]);
     setResultUrl(undefined);
     setErrorMessage('');
+    setCanRollback(false);
+  };
+
+  // Runs one streamed deploy or rollback and moves the view to success or error.
+  const runStream = async (start: (onEvent: (ev: DeployEvent) => void, signal: AbortSignal) => Promise<void>) => {
+    let finished = false;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    try {
+      await start(
+        (ev) =>
+          handleEvent(
+            ev,
+            (url) => {
+              finished = true;
+              setResultUrl(url);
+              setPhase('success');
+              soundManager.playSuccess();
+            },
+            (msg) => {
+              finished = true;
+              setErrorMessage(msg);
+              setPhase('error');
+            }
+          ),
+        controller.signal
+      );
+      if (!finished) {
+        setErrorMessage('Bağlantı koptu. Dağıtım sunucuda devam ediyor olabilir, durumunu panelden kontrol et.');
+        setPhase('error');
+      }
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+      setPhase('error');
+    }
+  };
+
+  // Restores the app's newest earlier version that still works (after a failed deploy).
+  const handleRollback = async () => {
+    if (!deployedName) return;
+    soundManager.playClick();
+    setRollingBack(true);
+    startRun();
+    await runStream((onEvent, signal) => api.rollback(deployedName, undefined, onEvent, signal));
+  };
+
+  const handleDeploy = async () => {
+    if (!canDeploy) return;
+    soundManager.playClick();
+    const name = effectiveName;
+    setRunMode(mode);
+    setRollingBack(false);
+    startRun();
     setDeployedName(name);
 
     if (!isLiveBackend) {
@@ -192,38 +262,7 @@ export const DeployView: React.FC<DeployViewProps> = ({ onDeploySuccess, onNavig
       port,
     };
 
-    let finished = false;
-    const controller = new AbortController();
-    abortRef.current = controller;
-    try {
-      await api.deployStream(
-        payload,
-        (ev) =>
-          handleEvent(
-            ev,
-            (url) => {
-              finished = true;
-              setResultUrl(url);
-              setPhase('success');
-              soundManager.playSuccess();
-            },
-            (msg) => {
-              finished = true;
-              setErrorMessage(msg);
-              setPhase('error');
-            }
-          ),
-        controller.signal
-      );
-      if (!finished) {
-        setErrorMessage('Bağlantı koptu. Dağıtım sunucuda devam ediyor olabilir, durumunu panelden kontrol et.');
-        setPhase('error');
-      }
-    } catch (err) {
-      if (controller.signal.aborted) return;
-      setErrorMessage(err instanceof Error ? err.message : String(err));
-      setPhase('error');
-    }
+    await runStream((onEvent, signal) => api.deployStream(payload, onEvent, signal));
   };
 
   const resetToForm = () => {
@@ -485,7 +524,7 @@ export const DeployView: React.FC<DeployViewProps> = ({ onDeploySuccess, onNavig
       {/* Live progress */}
       {phase !== 'idle' && (
         <DeployProgress
-          steps={runMode === 'git' ? GIT_STEPS : IMAGE_STEPS}
+          steps={rollingBack ? ROLLBACK_STEPS : runMode === 'git' ? GIT_STEPS : IMAGE_STEPS}
           states={stepStates}
           details={stepDetails}
           logs={logs}
@@ -499,11 +538,14 @@ export const DeployView: React.FC<DeployViewProps> = ({ onDeploySuccess, onNavig
           name={deployedName}
           url={resultUrl}
           demo={!isLiveBackend}
+          rolledBack={rollingBack}
           onRedeploy={resetToForm}
           onDashboard={onNavigateDashboard}
         />
       )}
-      {phase === 'error' && <DeployError message={errorMessage} onRetry={resetToForm} />}
+      {phase === 'error' && (
+        <DeployError message={errorMessage} onRetry={resetToForm} onRollback={canRollback ? handleRollback : undefined} />
+      )}
     </div>
   );
 };

@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
-import { Download, GitBranch, Hammer, Play, Rocket, ScanSearch } from 'lucide-react';
+import { Download, GitBranch, Hammer, History, Play, Rocket, ScanSearch } from 'lucide-react';
 import type { DeployStep } from '../../api/client';
 
 export type StepState = 'pending' | 'running' | 'done' | 'error';
@@ -23,6 +23,13 @@ export const GIT_STEPS: StepDef[] = [
 /** Steps shown for a ready-made image (template) deploy. */
 export const IMAGE_STEPS: StepDef[] = [
   { id: 'pull', label: 'İmajı indir', hint: 'Docker Hub’dan alınıyor', icon: Download },
+  { id: 'start', label: 'Başlat', hint: 'Konteyner açılıyor', icon: Play },
+  { id: 'ready', label: 'Yayında', hint: 'Adres hazır', icon: Rocket },
+];
+
+/** Steps shown while an earlier version is restored from its kept copy. */
+export const ROLLBACK_STEPS: StepDef[] = [
+  { id: 'pull', label: 'Eski sürümü hazırla', hint: 'Kayıtlı kopya kullanılıyor', icon: History },
   { id: 'start', label: 'Başlat', hint: 'Konteyner açılıyor', icon: Play },
   { id: 'ready', label: 'Yayında', hint: 'Adres hazır', icon: Rocket },
 ];
@@ -92,6 +99,21 @@ export function friendlyError(message: string): FriendlyError {
       title: 'İmaj indirilemedi',
       hint: 'İmaj adını kontrol et (örn. nginx:alpine) ve internet bağlantını doğrula.',
     };
+  }
+  if (m.includes('no earlier working version')) {
+    return {
+      title: 'Dönülecek eski sürüm yok',
+      hint: 'Bu uygulamanın daha önce başarıyla çalışmış başka bir sürümü bulunmuyor.',
+    };
+  }
+  if (m.includes('copy of this version') || m.includes('kept copy')) {
+    return {
+      title: 'Bu sürümün kopyası artık yok',
+      hint: 'Akson her uygulamanın yalnızca son 5 çalışan sürümünü saklar. Daha yeni bir sürüm seç.',
+    };
+  }
+  if (m.includes('already running')) {
+    return { title: 'Bu sürüm zaten çalışıyor', hint: 'Listeden başka bir sürüm seç.' };
   }
   if (m.includes('docker is not available')) {
     return { title: 'Docker’a ulaşılamıyor', hint: 'Docker’ın çalıştığından emin ol ve sayfayı yenile.' };

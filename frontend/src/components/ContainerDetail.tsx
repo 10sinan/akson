@@ -4,6 +4,7 @@ import type { ContainerItem } from '../types/container';
 import { snappyEase, wiseBouncy, wiseGentle } from '../utils/motion';
 import { AnimatedNumber } from './AnimatedNumber';
 import { api } from '../api/client';
+import { VersionHistory } from './deploy/VersionHistory';
 import {
   Play,
   Square,
@@ -19,6 +20,7 @@ import {
   Terminal,
   Activity,
   Key,
+  History,
   ExternalLink,
   Eye,
   EyeOff,
@@ -32,9 +34,13 @@ interface ContainerDetailProps {
   onClose?: () => void;
   onOpenAiAnalyze?: () => void;
   onEnvSaved?: (name: string) => void;
+  /** Called after an earlier version was restored (the container was recreated). */
+  onRolledBack?: (name: string) => void;
+  /** true when the backend and Docker are reachable; otherwise demo data is shown. */
+  live?: boolean;
 }
 
-type DetailTab = 'overview' | 'logs' | 'env';
+type DetailTab = 'overview' | 'logs' | 'env' | 'versions';
 
 export const ContainerDetail: React.FC<ContainerDetailProps> = ({
   container,
@@ -42,6 +48,8 @@ export const ContainerDetail: React.FC<ContainerDetailProps> = ({
   onClose,
   onOpenAiAnalyze,
   onEnvSaved,
+  onRolledBack,
+  live = false,
 }) => {
   const [activeTab, setActiveTab] = useState<DetailTab>('overview');
   const [copiedId, setCopiedId] = useState(false);
@@ -311,7 +319,7 @@ export const ContainerDetail: React.FC<ContainerDetailProps> = ({
       </div>
 
       {/* Navigation Tabs with Wise Sliding Spring Indicator */}
-      <div className="flex items-center gap-1 border-b border-zinc-800 pb-1">
+      <div className="flex items-center gap-1 border-b border-zinc-800 pb-1 overflow-x-auto whitespace-nowrap">
         <button
           onClick={() => setActiveTab('overview')}
           className={`relative flex items-center gap-2 px-3.5 py-2 text-xs font-sans font-medium transition-colors cursor-pointer select-none rounded-lg ${
@@ -366,6 +374,25 @@ export const ContainerDetail: React.FC<ContainerDetailProps> = ({
           <span className="relative z-10 flex items-center gap-2">
             <Key className="w-4 h-4 text-zinc-300" />
             <span>Ortam Değişkenleri ({envVars.length})</span>
+          </span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('versions')}
+          className={`relative flex items-center gap-2 px-3.5 py-2 text-xs font-sans font-medium transition-colors cursor-pointer select-none rounded-lg ${
+            activeTab === 'versions' ? 'text-white font-semibold' : 'text-zinc-300 hover:text-white'
+          }`}
+        >
+          {activeTab === 'versions' && (
+            <motion.div
+              layoutId="detailSubTabPill"
+              className="absolute inset-0 bg-zinc-800 rounded-lg border border-zinc-700 shadow-sm"
+              transition={wiseBouncy}
+            />
+          )}
+          <span className="relative z-10 flex items-center gap-2">
+            <History className="w-4 h-4 text-zinc-300" />
+            <span>Sürümler</span>
           </span>
         </button>
       </div>
@@ -529,6 +556,16 @@ export const ContainerDetail: React.FC<ContainerDetailProps> = ({
                   })}
                 </div>
               </div>
+            )}
+
+            {/* VERSIONS TAB */}
+            {activeTab === 'versions' && (
+              <VersionHistory
+                key={`${container.name}-${live}`}
+                app={container.name}
+                live={live}
+                onRolledBack={(name) => onRolledBack?.(name)}
+              />
             )}
 
             {/* ENV TAB */}
