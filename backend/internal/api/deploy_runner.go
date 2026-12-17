@@ -99,12 +99,21 @@ func (s *Server) runDeploy(ctx context.Context, req DeployContainerRequest, emit
 		return nil, &deployError{code: http.StatusBadRequest, msg: err.Error()}
 	}
 
-	if strings.TrimSpace(req.GitURL) != "" {
-		if strings.TrimSpace(req.Name) == "" {
-			base := filepath.Base(strings.TrimSuffix(strings.TrimSpace(req.GitURL), ".git"))
-			req.Name = proxy.SanitizeName(base)
-		}
+	if strings.TrimSpace(req.GitURL) != "" && strings.TrimSpace(req.Name) == "" {
+		base := filepath.Base(strings.TrimSuffix(strings.TrimSpace(req.GitURL), ".git"))
+		req.Name = proxy.SanitizeName(base)
+	}
 
+	// One deployment per app at a time: two at once would fight over the same container
+	// and image tag. The second one is refused right away.
+	if name := strings.TrimSpace(req.Name); name != "" {
+		if _, busy := s.deploying.LoadOrStore(name, struct{}{}); busy {
+			return nil, &deployError{code: http.StatusConflict, msg: fmt.Sprintf("A deployment of %s is already in progress", name)}
+		}
+		defer s.deploying.Delete(name)
+	}
+
+	if strings.TrimSpace(req.GitURL) != "" {
 		d.step(StepClone, "running", req.GitURL)
 		if err := git.ValidateRepoURL(req.GitURL); err != nil {
 			d.log("Git URL rejected: " + err.Error())
