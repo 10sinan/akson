@@ -6,6 +6,7 @@ import (
 
 	"github.com/docker/docker/api/types/network"
 	dockerClient "github.com/docker/docker/client"
+	"github.com/docker/docker/errdefs"
 )
 
 const (
@@ -50,7 +51,11 @@ func (m *NetworkManager) EnsureNetwork(ctx context.Context) (string, error) {
 		}
 	}
 
-	// Create akson-bridge network
+	return m.createNetwork(ctx)
+}
+
+// createNetwork creates the akson-bridge network.
+func (m *NetworkManager) createNetwork(ctx context.Context) (string, error) {
 	opts := network.CreateOptions{
 		Driver: "bridge",
 		IPAM: &network.IPAM{
@@ -71,6 +76,13 @@ func (m *NetworkManager) EnsureNetwork(ctx context.Context) (string, error) {
 	}
 
 	resp, err := m.cli.NetworkCreate(ctx, DefaultNetworkName, opts)
+	if errdefs.IsConflict(err) {
+		// Someone else created it between our check and this call: use theirs.
+		existing, ierr := m.cli.NetworkInspect(ctx, DefaultNetworkName, network.InspectOptions{})
+		if ierr == nil {
+			return existing.ID, nil
+		}
+	}
 	if err != nil {
 		return "", fmt.Errorf("failed to create network %s: %w", DefaultNetworkName, err)
 	}

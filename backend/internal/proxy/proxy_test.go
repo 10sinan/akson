@@ -108,3 +108,33 @@ func TestLiveNetworkEnsure(t *testing.T) {
 		t.Errorf("Expected network name %s, got %s", DefaultNetworkName, details.Name)
 	}
 }
+
+// Two callers can both see "no network" and both try to create it: the one that loses
+// must get the existing network, not an error.
+func TestLiveCreateNetwork_AlreadyExists(t *testing.T) {
+	cli, err := dockerClient.NewClientWithOpts(dockerClient.FromEnv, dockerClient.WithAPIVersionNegotiation())
+	if err != nil {
+		t.Skipf("Skipping live network test: docker client creation failed: %v", err)
+	}
+	defer cli.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if _, err := cli.Ping(ctx); err != nil {
+		t.Skipf("Skipping live network test: docker daemon not reachable: %v", err)
+	}
+
+	mgr := NewNetworkManager(cli)
+	want, err := mgr.EnsureNetwork(ctx)
+	if err != nil {
+		t.Fatalf("EnsureNetwork failed: %v", err)
+	}
+	got, err := mgr.createNetwork(ctx)
+	if err != nil {
+		t.Fatalf("createNetwork on an existing network should not fail: %v", err)
+	}
+	if got != want {
+		t.Fatalf("want existing network %s, got %s", want, got)
+	}
+}
