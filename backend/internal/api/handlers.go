@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"akson/internal/db"
@@ -25,6 +26,8 @@ type Server struct {
 	staticDir  string
 	sysConfig  SystemConfig
 	publishIP  string
+	// deploying holds the names of apps being deployed right now (see runDeploy).
+	deploying sync.Map
 }
 
 // SetStaticDir serves the built frontend from dir for all non-API routes.

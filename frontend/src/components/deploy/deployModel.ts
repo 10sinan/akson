@@ -76,6 +76,12 @@ export function friendlyError(message: string): FriendlyError {
       hint: 'Node.js için package.json’a bir "start" scripti, Python için main.py veya app.py dosyası ekle.',
     };
   }
+  if (m.includes('already in progress')) {
+    return {
+      title: 'Bu uygulama zaten dağıtılıyor',
+      hint: 'Önceki dağıtım bitince tekrar dene.',
+    };
+  }
   if (m.includes('docker build failed')) {
     return {
       title: 'Derleme başarısız oldu',
