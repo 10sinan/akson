@@ -132,9 +132,10 @@ const killMarkedScript = `for p in /proc/[0-9]*; do
 done`
 
 func (s *ExecSession) killMarked(ctx context.Context) error {
-	info, err := s.cli.ContainerExecInspect(ctx, s.ID)
-	if err != nil || !info.Running {
-		return nil // already gone (or the container is)
+	// Run even when the shell has already exited: a hangup or EOF can end the shell
+	// while processes it started in the background keep running with the marker.
+	if _, err := s.cli.ContainerExecInspect(ctx, s.ID); err != nil {
+		return nil // the container is gone
 	}
 	k, err := s.cli.ContainerExecCreate(ctx, s.containerID, container.ExecOptions{
 		Cmd:          []string{s.shell, "-c", killMarkedScript, "akson-kill", s.marker},
