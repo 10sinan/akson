@@ -10,6 +10,7 @@ import { DeployProgress } from '../deploy/DeployProgress';
 import { DeployError, DeploySuccess } from '../deploy/DeployResult';
 import { GIT_STEPS, IMAGE_STEPS, KIND_LABELS, ROLLBACK_STEPS } from '../deploy/deployModel';
 import type { StepState } from '../deploy/deployModel';
+import { demoDeployedContainer } from '../../demo/demoContainers';
 
 interface DeployViewProps {
   onDeploySuccess: (container: ContainerItem) => void;
@@ -169,7 +170,14 @@ export const DeployView: React.FC<DeployViewProps> = ({ onDeploySuccess, onNavig
     events.forEach((ev, i) => {
       demoTimers.current.push(window.setTimeout(() => handleEvent(ev, () => {}, () => {}), 350 * (i + 1)));
     });
-    demoTimers.current.push(window.setTimeout(() => setPhase('success'), 350 * (events.length + 1)));
+    const name = effectiveName || 'demo-app';
+    const demoImage = m === 'git' ? `akson/${name}:demo` : image.trim();
+    demoTimers.current.push(
+      window.setTimeout(() => {
+        onDeploySuccess(demoDeployedContainer(name, demoImage));
+        setPhase('success');
+      }, 350 * (events.length + 1)),
+    );
   };
 
   // Clears the progress view for a new run.

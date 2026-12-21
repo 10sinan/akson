@@ -29,6 +29,7 @@ import {
   Activity,
 } from 'lucide-react';
 import { wiseBouncy, wiseSpring, wiseGentle, tab3DProps, panel3DProps, staggerContainerVariants } from './utils/motion';
+import { demoContainers } from './demo/demoContainers';
 
 // three.js is heavy, so the 3D scene ships as its own chunk and never blocks first paint.
 const ClusterScene3D = lazy(() => import('./components/three/ClusterScene3D'));
@@ -74,6 +75,11 @@ export function App() {
   // Ping backend on mount to detect live Docker daemon
   useEffect(() => {
     let isMounted = true;
+    const showDemoContainers = () => {
+      if (!isMounted) return;
+      setContainers(demoContainers);
+      setSelectedId(demoContainers[0].id);
+    };
     const initBackend = async () => {
       try {
         const health = await api.checkHealth();
@@ -81,6 +87,7 @@ export function App() {
         const isDockerOk = health.docker === 'ok';
         setIsLiveBackend(true);
         setDockerStatus(isDockerOk ? 'online' : 'demo');
+        if (!isDockerOk) showDemoContainers();
         if (isDockerOk) {
           const liveContainers = await api.fetchContainers();
           if (isMounted) {
@@ -94,6 +101,7 @@ export function App() {
         if (isMounted) {
           setIsLiveBackend(false);
           setDockerStatus('demo');
+          showDemoContainers();
         }
       }
     };
