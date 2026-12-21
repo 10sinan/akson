@@ -34,6 +34,8 @@ export interface ContainerItem {
   env: ContainerEnvVar[];
   /** Set when the container was built from a git repository (akson.git.* labels). */
   git?: ContainerGitSource;
+  /** true when Akson created the container (akson.managed=true); only these get a terminal. */
+  managed?: boolean;
 }
 
 export interface ContainerGitSource {

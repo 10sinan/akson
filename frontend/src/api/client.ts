@@ -183,6 +183,16 @@ function withToken(url: string): string {
 }
 
 /**
+ * WebSocket URL of the interactive shell for a container (GET /api/v1/containers/{id}/exec/ws).
+ * Browsers cannot set headers on a WebSocket, so the token goes in the query string.
+ */
+export function execSocketUrl(id: string, cols: number, rows: number): string {
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const path = `${API_BASE}/api/v1/containers/${encodeURIComponent(id)}/exec/ws?cols=${cols}&rows=${rows}`;
+  return withToken(`${proto}//${window.location.host}${path}`);
+}
+
+/**
  * Transforms backend Docker ContainerInfo into frontend ContainerItem.
  */
 export function mapApiContainerToItem(apiC: ApiContainer): ContainerItem {
@@ -236,6 +246,7 @@ export function mapApiContainerToItem(apiC: ApiContainer): ContainerItem {
 
   return {
     git,
+    managed: apiC.labels?.['akson.managed'] === 'true',
     id: apiC.id.substring(0, 12),
     name: apiC.name || 'unnamed-container',
     image: cleanImage,

@@ -28,6 +28,8 @@ type Server struct {
 	publishIP  string
 	// deploying holds the names of apps being deployed right now (see runDeploy).
 	deploying sync.Map
+	// exec tracks open terminal sessions (see exec_ws.go).
+	exec execTracker
 }
 
 // SetStaticDir serves the built frontend from dir for all non-API routes.
@@ -42,11 +44,13 @@ func (s *Server) SetAuthToken(token string) {
 
 // NewServer initializes the API server with all required dependencies.
 func NewServer(database *db.DB, dockerClient *docker.Client, networkMgr *proxy.NetworkManager) *Server {
-	return &Server{
+	s := &Server{
 		db:         database,
 		docker:     dockerClient,
 		networkMgr: networkMgr,
 	}
+	s.exec.ctx, s.exec.stop = context.WithCancel(context.Background())
+	return s
 }
 
 // --- Container Handlers ---
