@@ -51,6 +51,7 @@ func (s *Server) NewRouter() http.Handler {
 			r.Get("/{id}/stats", s.handleContainerStats)
 			r.Get("/{id}/logs/stream", s.handleStreamLogs)
 			r.Get("/{id}/stats/stream", s.handleStreamStats)
+			r.Get("/{id}/exec/ws", s.handleExecWS)
 		})
 
 		// Services (DB-backed)

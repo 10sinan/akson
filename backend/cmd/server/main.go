@@ -126,6 +126,10 @@ func main() {
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer shutdownCancel()
 
+	// Shutdown does not see WebSocket (hijacked) connections: close the terminal
+	// sessions first so their shells do not outlive the server.
+	server.CloseExecSessions(shutdownCtx)
+
 	if err := httpServer.Shutdown(shutdownCtx); err != nil {
 		log.Printf("⚠️  Forced shutdown: %v", err)
 	} else {

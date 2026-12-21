@@ -5,6 +5,7 @@ import { snappyEase, wiseBouncy, wiseGentle } from '../utils/motion';
 import { AnimatedNumber } from './AnimatedNumber';
 import { api } from '../api/client';
 import { VersionHistory } from './deploy/VersionHistory';
+import { ContainerTerminal } from './ContainerTerminal';
 import {
   Play,
   Square,
@@ -26,6 +27,7 @@ import {
   EyeOff,
   X,
   Sparkles,
+  SquareTerminal,
 } from 'lucide-react';
 
 interface ContainerDetailProps {
@@ -40,7 +42,7 @@ interface ContainerDetailProps {
   live?: boolean;
 }
 
-type DetailTab = 'overview' | 'logs' | 'env' | 'versions';
+type DetailTab = 'overview' | 'logs' | 'terminal' | 'env' | 'versions';
 
 export const ContainerDetail: React.FC<ContainerDetailProps> = ({
   container,
@@ -359,6 +361,25 @@ export const ContainerDetail: React.FC<ContainerDetailProps> = ({
         </button>
 
         <button
+          onClick={() => setActiveTab('terminal')}
+          className={`relative flex items-center gap-2 px-3.5 py-2 text-xs font-sans font-medium transition-colors cursor-pointer select-none rounded-lg ${
+            activeTab === 'terminal' ? 'text-white font-semibold' : 'text-zinc-300 hover:text-white'
+          }`}
+        >
+          {activeTab === 'terminal' && (
+            <motion.div
+              layoutId="detailSubTabPill"
+              className="absolute inset-0 bg-zinc-800 rounded-lg border border-zinc-700 shadow-sm"
+              transition={wiseBouncy}
+            />
+          )}
+          <span className="relative z-10 flex items-center gap-2">
+            <SquareTerminal className="w-4 h-4 text-zinc-300" />
+            <span>Terminal</span>
+          </span>
+        </button>
+
+        <button
           onClick={() => setActiveTab('env')}
           className={`relative flex items-center gap-2 px-3.5 py-2 text-xs font-sans font-medium transition-colors cursor-pointer select-none rounded-lg ${
             activeTab === 'env' ? 'text-white font-semibold' : 'text-zinc-300 hover:text-white'
@@ -556,6 +577,16 @@ export const ContainerDetail: React.FC<ContainerDetailProps> = ({
                   })}
                 </div>
               </div>
+            )}
+
+            {/* TERMINAL TAB */}
+            {activeTab === 'terminal' && (
+              <ContainerTerminal
+                containerId={container.id}
+                running={container.status === 'running'}
+                managed={container.managed === true}
+                live={live}
+              />
             )}
 
             {/* VERSIONS TAB */}
