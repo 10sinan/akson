@@ -345,7 +345,7 @@ func (s *Server) runDeploy(ctx context.Context, req DeployContainerRequest, emit
 			CreatedAt:   d.now,
 			UpdatedAt:   d.now,
 		})
-		_ = s.db.CreateDeployment(&db.Deployment{
+		if err := s.db.CreateDeployment(&db.Deployment{
 			ID:          d.depID,
 			ServiceID:   req.Name,
 			CommitHash:  commit,
@@ -356,7 +356,11 @@ func (s *Server) runDeploy(ctx context.Context, req DeployContainerRequest, emit
 			CompletedAt: &d.now,
 			Image:       snapshot,
 			RollbackOf:  req.RollbackOf,
-		})
+		}); err != nil {
+			// The app is running, so the deploy still succeeds, but this version will be
+			// missing from the history and cannot be rolled back to.
+			d.log("The app is running, but could not save this deployment to the history: " + err.Error())
+		}
 		if snapshot != "" {
 			s.pruneSnapshots(ctx, req.Name)
 		}
