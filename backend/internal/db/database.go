@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"time"
@@ -54,20 +55,26 @@ func New(dbPath string) (*DB, error) {
 		}
 	}
 
-	// Run initial schema migration
+	// Create missing tables
 	if _, err := conn.Exec(schemaDDL); err != nil {
 		conn.Close()
 		return nil, fmt.Errorf("failed to initialize schema: %w", err)
 	}
 
-	if err := db.migrate(); err != nil {
+	// Before migrate, so the backup it makes never contains secrets.
+	if err := db.scrubStoredSecrets(); err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("failed to scrub stored secrets: %w", err)
+	}
+
+	if err := db.migrate(addedColumns); err != nil {
 		conn.Close()
 		return nil, fmt.Errorf("failed to migrate schema: %w", err)
 	}
 
-	if err := db.scrubStoredSecrets(); err != nil {
+	if _, err := conn.Exec(indexDDL); err != nil {
 		conn.Close()
-		return nil, fmt.Errorf("failed to scrub stored secrets: %w", err)
+		return nil, fmt.Errorf("failed to create indexes: %w", err)
 	}
 
 	return db, nil
@@ -267,22 +274,77 @@ func (db *DB) SetSetting(key, val string) error {
 	return err
 }
 
-// migrate adds the columns in addedColumns that a database created by an older version
-// does not have yet. It is idempotent and runs on every start.
-func (db *DB) migrate() error {
-	for _, c := range addedColumns {
+// migrate adds the given columns that a database created by an older version does not
+// have yet. The file is backed up first, and either all columns are added or none.
+// It is idempotent and runs on every start.
+func (db *DB) migrate(columns []addedColumn) error {
+	var missing []addedColumn
+	for _, c := range columns {
 		exists, err := db.hasColumn(c.table, c.column)
 		if err != nil {
 			return err
 		}
-		if exists {
-			continue
+		if !exists {
+			missing = append(missing, c)
 		}
-		if _, err := db.conn.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", c.table, c.column, c.ddl)); err != nil {
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+
+	backup, err := db.backup()
+	if err != nil {
+		return fmt.Errorf("back up database before migrating: %w", err)
+	}
+	if err := db.addColumns(missing); err != nil {
+		// Nothing changed, so the copy is redundant. Without this a server that keeps
+		// restarting would leave one behind every time.
+		os.Remove(backup) //nolint:errcheck
+		return err
+	}
+	log.Printf("Database upgraded (%d new columns); the previous version is kept at %s", len(missing), backup)
+	return nil
+}
+
+// addColumns adds all columns in one transaction.
+func (db *DB) addColumns(columns []addedColumn) error {
+	tx, err := db.conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	for _, c := range columns {
+		if _, err := tx.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", c.table, c.column, c.ddl)); err != nil {
 			return fmt.Errorf("add column %s.%s: %w", c.table, c.column, err)
 		}
 	}
-	return nil
+	return tx.Commit()
+}
+
+// backup writes a consistent copy of the database next to it, readable only by its
+// owner, and returns the path of the copy.
+func (db *DB) backup() (string, error) {
+	var file string
+	if err := db.conn.QueryRow("SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&file); err != nil {
+		return "", err
+	}
+	path := file + ".yedek-" + time.Now().Format("20060102-150405")
+
+	// VACUUM INTO accepts an existing empty file, so create it with the right mode first.
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	if _, err := db.conn.Exec("VACUUM INTO ?", path); err != nil {
+		os.Remove(path) //nolint:errcheck
+		return "", err
+	}
+	if err := f.Sync(); err != nil {
+		os.Remove(path) //nolint:errcheck
+		return "", err
+	}
+	return path, nil
 }
 
 func (db *DB) hasColumn(table, column string) (bool, error) {
