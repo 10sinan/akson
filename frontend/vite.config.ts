@@ -8,7 +8,7 @@ export default defineConfig({
   test: { environment: 'jsdom' },
   server: {
     port: 5173,
-    host: true,
+    host: 'localhost', // loopback only: the /api proxy reaches the Docker control API
     proxy: {
       '/api': {
         target: 'http://localhost:3001',
