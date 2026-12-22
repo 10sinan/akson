@@ -53,7 +53,7 @@ Arka yüz: Go (chi, Docker Engine SDK, SQLite `modernc.org/sqlite`).
 - Güvenlik varsayılanları bilerek seçildi: `HOST` ve yayın IP'si `127.0.0.1`, compose portu loopback, `--api.insecure` kaldırıldı. Sormadan gevşetme.
 - Git URL'lerindeki şifreler ve ENV değerleri DB'ye maskelenerek yazılır (`internal/redact`). Bu adımı atlama.
 - Domain ve path Traefik kuralına girmeden önce `proxy.ValidateRoute` ile doğrulanır.
-- `CREATE TABLE IF NOT EXISTS` mevcut tabloları güncellemez. Kolon eklemek eski veritabanları için ayrı bir migration ister.
+- `CREATE TABLE IF NOT EXISTS` mevcut tabloları güncellemez. Yeni kolonu `schema.go` içinde hem tabloya hem `addedColumns` listesine ekle, indeksini `indexDDL`'e yaz. Eski veritabanı açılışta yedeklenir (`<DB_PATH>.yedek-<tarih>`), sonra kolonlar tek işlemde eklenir.
 - Canlı Docker testleri bu makinedeki Docker'ı kullanır: konteyner açar, imaj çeker (ör. `nginx:alpine` güncellenebilir).
 - `Dockerfile` base imajları digest ile sabitlenmiş. Bilerek güncelle.
 

@@ -39,7 +39,8 @@ type Setting struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// schemaDDL defines the core SQLite tables required by Akson.
+// schemaDDL defines the core SQLite tables required by Akson. To add a column, put it both
+// here (new databases) and in addedColumns (existing ones).
 const schemaDDL = `
 CREATE TABLE IF NOT EXISTS services (
     id TEXT PRIMARY KEY,
@@ -67,9 +68,6 @@ CREATE TABLE IF NOT EXISTS deployments (
     FOREIGN KEY(service_id) REFERENCES services(id) ON DELETE CASCADE
 );
 
-CREATE INDEX IF NOT EXISTS idx_deployments_service_id ON deployments(service_id);
-CREATE INDEX IF NOT EXISTS idx_deployments_triggered_at ON deployments(triggered_at DESC);
-
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL,
@@ -77,9 +75,17 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 `
 
+// indexDDL runs after the migration, so an index may use a column from addedColumns.
+const indexDDL = `
+CREATE INDEX IF NOT EXISTS idx_deployments_service_id ON deployments(service_id);
+CREATE INDEX IF NOT EXISTS idx_deployments_triggered_at ON deployments(triggered_at DESC);
+`
+
+type addedColumn struct{ table, column, ddl string }
+
 // addedColumns lists columns added to existing tables after their first release.
 // Databases created by older versions get them through ALTER TABLE at startup.
-var addedColumns = []struct{ table, column, ddl string }{
+var addedColumns = []addedColumn{
 	{"deployments", "image", "TEXT NOT NULL DEFAULT ''"},
 	{"deployments", "rollback_of", "TEXT NOT NULL DEFAULT ''"},
 }
