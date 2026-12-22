@@ -12,9 +12,9 @@ Arka yüz: Go (chi, Docker Engine SDK, SQLite `modernc.org/sqlite`).
 - Tek test: `cd backend && go test ./internal/api -run TestGitSource -v`
 - `cd backend && go vet ./...`
 - `cd frontend && npm ci && npm run lint && npm run build`. `build` = `tsc -b && vite build`, tip kontrolü budur.
-- Ön yüz test paketi yok.
+- `npm run test:frontend`: ön yüz testleri (Vitest + jsdom, sahte `fetch`). Docker ve arka yüz gerekmez. Test dosyaları kodun yanında: `*.test.ts(x)`.
 - `docker compose up -d --build`: tek konteyner kurulum, arayüz ve API `127.0.0.1:3001`.
-- CI (`.github/workflows/ci.yml`): backend vet+test, frontend lint+build, `docker build`.
+- CI (`.github/workflows/ci.yml`): backend vet+test, frontend lint+test+build, `docker build`.
 - Gerekenler: Go, Node.js, git, Docker.
 
 ## Yapı
