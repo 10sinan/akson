@@ -11,6 +11,7 @@ import { DeployError, DeploySuccess } from '../deploy/DeployResult';
 import { GIT_STEPS, IMAGE_STEPS, KIND_LABELS, ROLLBACK_STEPS } from '../deploy/deployModel';
 import type { StepState } from '../deploy/deployModel';
 import { demoDeployedContainer } from '../../demo/demoContainers';
+import { splitImage } from '../../utils/image';
 
 interface DeployViewProps {
   onDeploySuccess: (container: ContainerItem) => void;
@@ -109,7 +110,7 @@ export const DeployView: React.FC<DeployViewProps> = ({ onDeploySuccess, onNavig
   const busy = phase === 'running';
   const effectiveName =
     serviceName.trim() ||
-    (mode === 'git' ? nameFromUrl(gitUrl) : TEMPLATE_IMAGES.find((t) => t.id === selectedTemplate)?.name || nameFromUrl(image.split(':')[0]));
+    (mode === 'git' ? nameFromUrl(gitUrl) : TEMPLATE_IMAGES.find((t) => t.id === selectedTemplate)?.name || nameFromUrl(splitImage(image.trim()).image));
   const canDeploy = !busy && (mode === 'git' ? gitUrl.trim() !== '' : image.trim() !== '');
 
   const selectMode = (m: Mode) => {
