@@ -94,6 +94,14 @@ describe('mapApiContainerToItem', () => {
     expect(mapApiContainerToItem({ ...base, image: 'nginx' })).toMatchObject({ image: 'nginx', tag: 'latest' });
   });
 
+  it('keeps the registry port in the image name', () => {
+    expect(mapApiContainerToItem({ ...base, image: 'localhost:5000/app:1.0' })).toMatchObject({
+      image: 'localhost:5000/app',
+      tag: '1.0',
+      subtitle: 'localhost:5000/app:1.0',
+    });
+  });
+
   it('does not mark a container without the akson label as managed', () => {
     expect(mapApiContainerToItem({ ...base, labels: {} }).managed).toBe(false);
   });

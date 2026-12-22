@@ -1,4 +1,5 @@
 import type { ContainerItem } from '../types/container';
+import { splitImage } from '../utils/image';
 
 // Sample cards shown only in demo mode (no backend or Docker). Nothing here talks to Docker.
 export const demoContainers: ContainerItem[] = [
@@ -68,7 +69,7 @@ export const demoContainers: ContainerItem[] = [
 
 // Builds a card for a demo deploy; it lives only until the page is reloaded.
 export function demoDeployedContainer(name: string, image: string): ContainerItem {
-  const [img, tag = 'latest'] = image.split(':');
+  const { image: img, tag } = splitImage(image);
   return {
     ...demoContainers[0],
     id: `demo-${name}-${Date.now()}`,

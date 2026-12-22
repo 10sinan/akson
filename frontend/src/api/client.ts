@@ -1,4 +1,5 @@
 import type { ContainerEnvVar, ContainerItem, ContainerStatus } from '../types/container';
+import { splitImage } from '../utils/image';
 
 export interface ApiHealth {
   status: string;
@@ -197,8 +198,7 @@ export function execSocketUrl(id: string, cols: number, rows: number): string {
  */
 export function mapApiContainerToItem(apiC: ApiContainer): ContainerItem {
   const isRunning = apiC.state === 'running';
-  const tag = apiC.image.includes(':') ? apiC.image.split(':')[1] : 'latest';
-  const cleanImage = apiC.image.includes(':') ? apiC.image.split(':')[0] : apiC.image;
+  const { image: cleanImage, tag } = splitImage(apiC.image);
 
   // Auto-detect category
   let category: 'core' | 'service' | 'database' | 'worker' = 'service';
