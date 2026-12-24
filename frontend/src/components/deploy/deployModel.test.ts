@@ -28,6 +28,18 @@ const cases: [message: string, title: string][] = [
   ['No copy of this version was kept (it is older than the last 5 versions)', 'Bu sürümün kopyası artık yok'],
   ['The kept copy of this version was removed', 'Bu sürümün kopyası artık yok'],
   ['This version is already running', 'Bu sürüm zaten çalışıyor'],
+  ['saved folder "data" must be a full path inside the container, like /app/data', 'Saklanacak klasör geçersiz'],
+  ['Container deploy failed: saved folder "/etc" is a system folder', 'Saklanacak klasör geçersiz'],
+  [
+    'Container deploy failed: saved folder "/app" holds the app\'s own code (WORKDIR /app): choose a folder with only data',
+    'Bu klasörde uygulamanın kodu var',
+  ],
+  [
+    'Container deploy failed: saved folder "/var/lib/postgresql" would not keep the image\'s own data folder: use "/var/lib/postgresql/data"',
+    'Bu klasör verileri korumaz',
+  ],
+  ['Container deploy failed: saved folder "/app/db.sqlite" is a file in the image, not a folder', 'Bu bir klasör değil, dosya'],
+  ['saved folder "/data" cannot be used: volume akson-x-1 was not created by Akson', 'Saklanacak klasör hazırlanamadı'],
   ['Docker is not available', 'Docker’a ulaşılamıyor'],
 ];
 

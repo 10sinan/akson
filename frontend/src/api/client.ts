@@ -64,6 +64,8 @@ export interface DeployContainerRequest {
   cpu_limit?: number;
   network_name?: string;
   restart_policy?: string;
+  /** Container folders whose files are kept across redeploys. */
+  persist_paths?: string[];
   domain?: string;
   port?: number;
   path_prefix?: string;
@@ -123,6 +125,17 @@ export interface ApiVersionsResponse {
   app: string;
   current_id: string;
   versions: ApiVersion[];
+}
+
+/** A folder kept in its own Docker volume (GET /saved-folders). */
+export interface ApiSavedFolder {
+  volume: string;
+  app: string;
+  path: string;
+  /** false when the app was deleted and only its files are left. */
+  app_exists: boolean;
+  /** false when a rollback detached the folder; its files are kept. */
+  attached: boolean;
 }
 
 const API_BASE = '';
@@ -583,6 +596,16 @@ export const api = {
     }
     return res.json();
   },
+  /** Lists the app folders that are kept across redeploys. */
+  async fetchSavedFolders(): Promise<ApiSavedFolder[]> {
+    const res = await apiFetch(`${API_BASE}/api/v1/saved-folders`, { signal: AbortSignal.timeout(12000) });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || `Saved folders failed: HTTP ${res.status}`);
+    }
+    return res.json();
+  },
+
   async fetchSystemInfo(): Promise<ApiSystemInfo> {
     const res = await apiFetch(`${API_BASE}/api/v1/system`, { signal: AbortSignal.timeout(12000) });
     if (!res.ok) throw new Error(`System info failed: HTTP ${res.status}`);

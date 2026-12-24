@@ -31,7 +31,7 @@ const NAV_ITEMS: {
   { id: 'dashboard', title: 'Kontrol Paneli', shortDesc: 'Servis topolojisi & metrikler', icon: LayoutDashboard },
   { id: 'galaxy', title: 'Galaksi', shortDesc: 'Uygulamalar & Git dalları', icon: Orbit },
   { id: 'deploy', title: 'Yeni Dağıtım', shortDesc: 'Konteyner ayağa kaldır', icon: Rocket },
-  { id: 'storage', title: 'Kalıcı Depolama', shortDesc: 'Akson verileri', icon: HardDrive },
+  { id: 'storage', title: 'Kalıcı Depolama', shortDesc: 'Saklanan klasörler', icon: HardDrive },
   { id: 'logs', title: 'Canlı Loglar', shortDesc: 'Stdout/stderr akışı', icon: Terminal },
   { id: 'network', title: 'Ağ & Traefik', shortDesc: 'Traefik & akson-bridge', icon: Network },
 ];

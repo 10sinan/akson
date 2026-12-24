@@ -58,6 +58,32 @@ export function friendlyError(message: string): FriendlyError {
       hint: 'https://github.com/kullanici/proje gibi bir Git linki yapıştır.',
     };
   }
+  if (m.includes('saved folder')) {
+    if (m.includes("app's own code")) {
+      return {
+        title: 'Bu klasörde uygulamanın kodu var',
+        hint: 'Kod klasörünü saklarsan yeni sürümler görünmez. Sadece verilerin durduğu klasörü yaz (örn. /app/data).',
+      };
+    }
+    // Shown in the original case: container paths are case sensitive.
+    const dataFolder = message.match(/data folder: use "([^"]+)"/)?.[1];
+    if (dataFolder) {
+      return {
+        title: 'Bu klasör verileri korumaz',
+        hint: `Bu imaj verilerini daha içerideki bir klasörde tutuyor. Saklanacak klasöre bunu yaz: ${dataFolder}`,
+      };
+    }
+    if (m.includes('is a file in the image')) {
+      return { title: 'Bu bir klasör değil, dosya', hint: 'Dosyanın kendisini değil, içinde durduğu veri klasörünü yaz (örn. /app/data).' };
+    }
+    if (m.includes('full path') || m.includes('system folder')) {
+      return {
+        title: 'Saklanacak klasör geçersiz',
+        hint: 'Klasörü / ile başlayan tam yoluyla yaz (örn. /app/data). /etc gibi sistem klasörleri saklanamaz.',
+      };
+    }
+    return { title: 'Saklanacak klasör hazırlanamadı', hint: 'Ayrıntılı loglarda hatanın nedenini görebilirsin.' };
+  }
   if (m.includes('git clone')) {
     return {
       title: 'Kod indirilemedi',
