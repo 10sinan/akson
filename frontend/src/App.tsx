@@ -789,6 +789,7 @@ export function App() {
                   onDeploySuccess={handleDeployNew}
                   onNavigateDashboard={() => setActiveTab('dashboard')}
                   isLiveBackend={isLiveBackend}
+                  existingApps={containers.map((c) => c.name)}
                 />
               </motion.div>
             )}
@@ -800,7 +801,7 @@ export function App() {
                 {...tab3DProps}
                 className="flex flex-col flex-1"
               >
-                <StorageView />
+                <StorageView isLiveBackend={isLiveBackend} />
               </motion.div>
             )}
 

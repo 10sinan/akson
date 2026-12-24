@@ -42,6 +42,7 @@ func Detect(dir string) (*Plan, error) {
 			Kind: "static",
 			Port: 80,
 			Dockerfile: `FROM nginx:alpine
+WORKDIR /usr/share/nginx/html
 COPY . /usr/share/nginx/html
 EXPOSE 80
 `,
@@ -125,6 +126,7 @@ COPY . .
 RUN npm run build
 
 FROM nginx:alpine
+WORKDIR /usr/share/nginx/html
 COPY --from=build /app/%s /usr/share/nginx/html
 EXPOSE 80
 `, install, out),

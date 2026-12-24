@@ -5,7 +5,7 @@ import { snappySpring } from '../../utils/motion';
 import { soundManager } from '../../utils/sound';
 import type { ContainerItem } from '../../types/container';
 import { api, mapApiContainerToItem } from '../../api/client';
-import type { DeployContainerRequest, DeployEvent } from '../../api/client';
+import type { ApiSavedFolder, DeployContainerRequest, DeployEvent } from '../../api/client';
 import { DeployProgress } from '../deploy/DeployProgress';
 import { DeployError, DeploySuccess } from '../deploy/DeployResult';
 import { GIT_STEPS, IMAGE_STEPS, KIND_LABELS, ROLLBACK_STEPS } from '../deploy/deployModel';
@@ -17,6 +17,8 @@ interface DeployViewProps {
   onDeploySuccess: (container: ContainerItem) => void;
   onNavigateDashboard: () => void;
   isLiveBackend: boolean;
+  /** Names of the containers that already exist, to warn before their files are replaced. */
+  existingApps?: string[];
 }
 
 interface TemplateImage {
@@ -25,12 +27,14 @@ interface TemplateImage {
   image: string;
   defaultPort: number;
   desc: string;
+  /** Where the image keeps its data, suggested as the saved folder. */
+  dataPath?: string;
 }
 
 const TEMPLATE_IMAGES: TemplateImage[] = [
   { id: 'nginx', name: 'web-frontend', image: 'nginx:alpine', defaultPort: 80, desc: 'Nginx web sunucusu' },
-  { id: 'redis', name: 'cache-redis', image: 'redis:7-alpine', defaultPort: 6379, desc: 'Bellek içi önbellek' },
-  { id: 'postgres', name: 'db-postgres', image: 'postgres:16-alpine', defaultPort: 5432, desc: 'SQL veritabanı (veriler kalıcı değil)' },
+  { id: 'redis', name: 'cache-redis', image: 'redis:7-alpine', defaultPort: 6379, desc: 'Bellek içi önbellek', dataPath: '/data' },
+  { id: 'postgres', name: 'db-postgres', image: 'postgres:16-alpine', defaultPort: 5432, desc: 'SQL veritabanı (veriler için saklanacak klasör ekle)', dataPath: '/var/lib/postgresql/data' },
   { id: 'node', name: 'api-service', image: 'node:20-alpine', defaultPort: 3000, desc: 'Boş Node.js ortamı' },
 ];
 
@@ -51,7 +55,12 @@ const HOW_IT_WORKS = [
   { icon: Globe, text: 'Adresin hazır' },
 ];
 
-export const DeployView: React.FC<DeployViewProps> = ({ onDeploySuccess, onNavigateDashboard, isLiveBackend }) => {
+export const DeployView: React.FC<DeployViewProps> = ({
+  onDeploySuccess,
+  onNavigateDashboard,
+  isLiveBackend,
+  existingApps = [],
+}) => {
   // Form
   const [mode, setMode] = useState<Mode>('git');
   const [gitUrl, setGitUrl] = useState('');
@@ -66,6 +75,8 @@ export const DeployView: React.FC<DeployViewProps> = ({ onDeploySuccess, onNavig
   const [ramLimitMb, setRamLimitMb] = useState(512);
   const [cpuLimitCore, setCpuLimitCore] = useState(1);
   const [envVars, setEnvVars] = useState<Array<{ key: string; value: string }>>([]);
+  const [persistPaths, setPersistPaths] = useState<string[]>([]);
+  const [savedFolders, setSavedFolders] = useState<ApiSavedFolder[]>([]);
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   // Run state
@@ -107,11 +118,35 @@ export const DeployView: React.FC<DeployViewProps> = ({ onDeploySuccess, onNavig
     };
   }, [phase, isLiveBackend, deployedName]);
 
+  const needsSavedFolders = showAdvanced || persistPaths.length > 0;
+  // Folders kept earlier, so the form can say which ones this app already has.
+  useEffect(() => {
+    if (!isLiveBackend || !needsSavedFolders || phase === 'running') return;
+    let cancelled = false;
+    api
+      .fetchSavedFolders()
+      .then((list) => {
+        if (!cancelled) setSavedFolders(list);
+      })
+      .catch(() => {
+        // the list is only a hint; deploying works without it
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isLiveBackend, needsSavedFolders, phase]);
+
   const busy = phase === 'running';
   const effectiveName =
     serviceName.trim() ||
     (mode === 'git' ? nameFromUrl(gitUrl) : TEMPLATE_IMAGES.find((t) => t.id === selectedTemplate)?.name || nameFromUrl(splitImage(image.trim()).image));
   const canDeploy = !busy && (mode === 'git' ? gitUrl.trim() !== '' : image.trim() !== '');
+
+  const alreadySaved = savedFolders.filter((f) => f.app === effectiveName && (f.attached || !f.app_exists)).map((f) => f.path);
+  const wantedPaths = persistPaths.map((p) => p.trim()).filter(Boolean);
+  // The files now in such a folder live only in the old container, which a deploy removes.
+  const losesOldFiles = existingApps.includes(effectiveName) && wantedPaths.some((p) => !alreadySaved.includes(p.replace(/\/+$/, '')));
+  const dataPathHint = (mode === 'image' && TEMPLATE_IMAGES.find((t) => t.id === selectedTemplate)?.dataPath) || '/app/data';
 
   const selectMode = (m: Mode) => {
     if (busy) return;
@@ -131,6 +166,7 @@ export const DeployView: React.FC<DeployViewProps> = ({ onDeploySuccess, onNavig
     setImage(tpl.image);
     setAppPort(tpl.defaultPort);
     setServiceName('');
+    setPersistPaths([]); // another app: its data is elsewhere
   };
 
   // Applies one stream event to the visual state.
@@ -176,6 +212,7 @@ export const DeployView: React.FC<DeployViewProps> = ({ onDeploySuccess, onNavig
     demoTimers.current.push(
       window.setTimeout(() => {
         onDeploySuccess(demoDeployedContainer(name, demoImage));
+        setPersistPaths([]);
         setPhase('success');
       }, 350 * (events.length + 1)),
     );
@@ -193,7 +230,10 @@ export const DeployView: React.FC<DeployViewProps> = ({ onDeploySuccess, onNavig
   };
 
   // Runs one streamed deploy or rollback and moves the view to success or error.
-  const runStream = async (start: (onEvent: (ev: DeployEvent) => void, signal: AbortSignal) => Promise<void>) => {
+  const runStream = async (
+    start: (onEvent: (ev: DeployEvent) => void, signal: AbortSignal) => Promise<void>,
+    onSuccess?: () => void
+  ) => {
     let finished = false;
     const controller = new AbortController();
     abortRef.current = controller;
@@ -204,6 +244,7 @@ export const DeployView: React.FC<DeployViewProps> = ({ onDeploySuccess, onNavig
             ev,
             (url) => {
               finished = true;
+              onSuccess?.();
               setResultUrl(url);
               setPhase('success');
               soundManager.playSuccess();
@@ -267,11 +308,17 @@ export const DeployView: React.FC<DeployViewProps> = ({ onDeploySuccess, onNavig
       cpu_limit: cpuLimitCore,
       network_name: 'akson-bridge',
       restart_policy: 'unless-stopped',
+      persist_paths: wantedPaths.length ? wantedPaths : undefined,
       domain: domain.trim() || undefined,
       port,
     };
 
-    await runStream((onEvent, signal) => api.deployStream(payload, onEvent, signal));
+    await runStream(
+      (onEvent, signal) => api.deployStream(payload, onEvent, signal),
+      // The backend remembers the folders now; they must not leak into the next app. A rollback
+      // keeps them in the form, because it detaches the failed version's folders.
+      () => setPersistPaths([])
+    );
   };
 
   const resetToForm = () => {
@@ -525,7 +572,56 @@ export const DeployView: React.FC<DeployViewProps> = ({ onDeploySuccess, onNavig
                   </div>
                 ))}
               </div>
+
+              <div className="sm:col-span-2 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[13px] text-zinc-300">Saklanacak klasör</span>
+                  <button
+                    type="button"
+                    aria-label="Saklanacak klasör ekle"
+                    disabled={busy}
+                    onClick={() => setPersistPaths((prev) => [...prev, ''])}
+                    className="inline-flex items-center gap-1 text-[13px] text-zinc-300 hover:text-white cursor-pointer disabled:opacity-50"
+                  >
+                    <Plus className="w-3 h-3" /> Ekle
+                  </button>
+                </div>
+                <p className="text-[13px] text-zinc-400">
+                  Güncellesen de bu klasördeki dosyalar silinmez. Uygulamanın kodunu değil, verilerini yazdığı klasörü gir.
+                </p>
+                {alreadySaved.length > 0 && (
+                  <p className="text-[13px] text-zinc-300">
+                    Zaten saklanıyor: <span className="font-mono">{alreadySaved.join(', ')}</span>
+                  </p>
+                )}
+                {persistPaths.map((p, i) => (
+                  <div key={i} className="flex gap-2">
+                    <input
+                      className={inputCls}
+                      aria-label={`Saklanacak klasör ${i + 1}`}
+                      placeholder={dataPathHint}
+                      value={p}
+                      disabled={busy}
+                      onChange={(e) => setPersistPaths((prev) => prev.map((x, j) => (j === i ? e.target.value : x)))}
+                    />
+                    <button
+                      type="button"
+                      aria-label="Klasörü listeden çıkar"
+                      disabled={busy}
+                      onClick={() => setPersistPaths((prev) => prev.filter((_, j) => j !== i))}
+                      className="px-2 text-zinc-400 hover:text-white cursor-pointer disabled:opacity-50"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
             </motion.div>
+          )}
+          {losesOldFiles && phase !== 'success' && (
+            <p role="alert" className="mt-4 p-3 rounded-xl border border-white/20 bg-white/5 text-[13px] text-white">
+              {effectiveName} zaten kurulu. Bu klasörde şu an duran dosyalar taşınmaz, dağıtınca silinir. Gerekliyse önce yedeğini al.
+            </p>
           )}
         </div>
       </div>

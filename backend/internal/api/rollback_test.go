@@ -260,6 +260,7 @@ func TestRollback_RestoresLastWorkingVersion_Live(t *testing.T) {
 		cctx, ccancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer ccancel()
 		_ = cli.RemoveContainer(cctx, name, true)
+		_ = cli.RawClient().VolumeRemove(cctx, docker.VolumeName(name, "/veri"), true)
 		deps, _ := database.ListDeployments(name, 50)
 		for _, d := range deps {
 			if d.Image != "" {
@@ -268,7 +269,7 @@ func TestRollback_RestoresLastWorkingVersion_Live(t *testing.T) {
 		}
 	})
 
-	if _, events := postStream(t, server, "/api/v1/deployments/stream", map[string]any{"name": name, "image": "nginx:alpine"}); lastEvent(events).Type != "result" {
+	if _, events := postStream(t, server, "/api/v1/deployments/stream", map[string]any{"name": name, "image": "nginx:alpine", "persist_paths": []string{"/veri"}}); lastEvent(events).Type != "result" {
 		t.Fatalf("first deploy should work, got %+v", lastEvent(events))
 	}
 	if _, events := postStream(t, server, "/api/v1/deployments/stream", map[string]any{"name": name, "image": "alpine:latest"}); lastEvent(events).Type != "error" {
@@ -315,6 +316,10 @@ func TestRollback_RestoresLastWorkingVersion_Live(t *testing.T) {
 	}
 	if in.Image != wantID || in.State == nil || !in.State.Running {
 		t.Fatalf("the app should run the first version again: image %s (want %s), state %+v", in.Image, wantID, in.State)
+	}
+
+	if m := in.HostConfig.Mounts; len(m) != 1 || m[0].Target != "/veri" || m[0].Source != docker.VolumeName(name, "/veri") {
+		t.Fatalf("the saved folder should still be attached after the rollback: %+v", m)
 	}
 
 	deps, _ = database.ListDeployments(name, 10)

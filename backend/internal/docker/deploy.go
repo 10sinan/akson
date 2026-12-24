@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +26,13 @@ type DeployConfig struct {
 	CPULimit      float64           `json:"cpu_limit"`
 	NetworkName   string            `json:"network_name"`
 	RestartPolicy string            `json:"restart_policy"`
+	// PersistPaths are container folders whose files must outlive the container. Folders
+	// saved earlier for the same app stay attached even when they are not listed here.
+	PersistPaths []string `json:"persist_paths,omitempty"`
+	// CarryUnproven are volumes of a failed deployment that this one still uses: the app has
+	// not come up with them yet. DetachVolumes are left out but keep their files (rollback).
+	CarryUnproven []string `json:"-"`
+	DetachVolumes []string `json:"-"`
 	// LocalImage skips pulling: the image was built or kept by Akson and only exists
 	// locally. Pulling it could fetch an unrelated image of the same name from a registry.
 	LocalImage bool `json:"-"`
@@ -156,9 +164,53 @@ func (c *Client) DeployContainer(ctx context.Context, cfg DeployConfig) (*Deploy
 
 	// 8. Replace an existing container with the same name (redeploy).
 	// Only containers Akson created (akson.managed=true) are replaced; anything else is left alone.
-	if existing, err := c.cli.ContainerInspect(ctx, cfg.Name); err == nil {
-		if existing.Config == nil || existing.Config.Labels["akson.managed"] != "true" {
-			return nil, fmt.Errorf("container name %q is already used by a container not managed by Akson", cfg.Name)
+	existing, inspectErr := c.cli.ContainerInspect(ctx, cfg.Name)
+	replace := inspectErr == nil
+	if replace && (existing.Config == nil || existing.Config.Labels["akson.managed"] != "true") {
+		return nil, fmt.Errorf("container name %q is already used by a container not managed by Akson", cfg.Name)
+	}
+
+	// Saved folders are checked and prepared before the old container is touched, so a bad
+	// folder leaves the running app alone.
+	detach := slices.Clone(cfg.DetachVolumes)
+	if replace {
+		detach = append(detach, volumesInLabel(existing.Config.Labels, labelDetached)...)
+	}
+	pm, err := c.prepareMounts(ctx, cfg.Name, imageRef, cfg.PersistPaths, detach)
+	if err != nil {
+		return nil, err
+	}
+	hostConfig.Mounts = pm.mounts
+	for _, m := range pm.mounts {
+		deployLogs = append(deployLogs, fmt.Sprintf("Saved folder %s attached (volume %s)", m.Target, m.Source))
+	}
+	for _, v := range pm.detached {
+		deployLogs = append(deployLogs, fmt.Sprintf("Saved folder volume %s is not attached; its files are kept", v))
+	}
+	labels[labelUnproven] = strings.Join(append(slices.Clone(cfg.CarryUnproven), pm.attached...), ",")
+	labels[labelDetached] = strings.Join(pm.detached, ",")
+
+	// From here on the old container is replaced. Finish even if the client goes away:
+	// stopping halfway would leave the app down.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	defer cancel()
+
+	started := false
+	defer func() {
+		if !started {
+			c.removeNewVolumes(pm.created)
+		}
+	}()
+
+	if replace {
+		if hasSavedFolders(existing) {
+			// Let the app finish writing: a killed database can leave its saved files broken.
+			if err := c.StopContainer(ctx, existing.ID, nil); err != nil {
+				if existing.State != nil && existing.State.Running {
+					_ = c.StartContainer(ctx, existing.ID)
+				}
+				return nil, err
+			}
 		}
 		deployLogs = append(deployLogs, fmt.Sprintf("Removing previous container %s (%s) for redeploy...", cfg.Name, shortID(existing.ID)))
 		if err := c.cli.ContainerRemove(ctx, existing.ID, container.RemoveOptions{Force: true}); err != nil {
@@ -179,13 +231,14 @@ func (c *Client) DeployContainer(ctx context.Context, cfg DeployConfig) (*Deploy
 	if err := c.cli.ContainerStart(ctx, createResp.ID, container.StartOptions{}); err != nil {
 		// Remove the created-but-never-started container so a retry with the same name works.
 		// Use a fresh context: the request context may already be cancelled.
-		rmCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		rmCtx, cancel := cleanupContext()
 		defer cancel()
 		if rmErr := c.cli.ContainerRemove(rmCtx, createResp.ID, container.RemoveOptions{Force: true}); rmErr != nil {
 			return nil, fmt.Errorf("failed to start container %s: %w (cleanup also failed: %v)", cfg.Name, err, rmErr)
 		}
 		return nil, fmt.Errorf("failed to start container %s: %w", cfg.Name, err)
 	}
+	started = true
 	deployLogs = append(deployLogs, fmt.Sprintf("Container %s is running", cfg.Name))
 
 	// 11. Inspect final container state
@@ -237,4 +290,9 @@ func (c *Client) DeployContainer(ctx context.Context, cfg DeployConfig) (*Deploy
 	}
 
 	return result, nil
+}
+
+// cleanupContext is for undoing a failed deploy: the request context may already be cancelled.
+func cleanupContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), 15*time.Second)
 }

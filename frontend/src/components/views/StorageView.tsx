@@ -1,5 +1,10 @@
-import React, { useState } from 'react';
-import { Database, Copy, Check, HardDrive } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Database, Copy, Check, FolderCheck, HardDrive } from 'lucide-react';
+import { api, type ApiSavedFolder } from '../../api/client';
+
+interface StorageViewProps {
+  isLiveBackend: boolean;
+}
 
 interface StorageItem {
   id: string;
@@ -9,8 +14,7 @@ interface StorageItem {
   format: string;
 }
 
-// Only storage the backend really owns is listed here. Container volumes are not exposed by the API yet,
-// so they are not invented.
+// Akson's own files. App folders come from the API.
 const STORAGE_ITEMS: StorageItem[] = [
   {
     id: 'akson-db',
@@ -21,8 +25,28 @@ const STORAGE_ITEMS: StorageItem[] = [
   },
 ];
 
-export const StorageView: React.FC = () => {
+export const StorageView: React.FC<StorageViewProps> = ({ isLiveBackend }) => {
+  const [folders, setFolders] = useState<ApiSavedFolder[] | null>(null);
+  const [error, setError] = useState('');
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isLiveBackend) return;
+    let cancelled = false;
+    api
+      .fetchSavedFolders()
+      .then((list) => {
+        if (cancelled) return;
+        setFolders(list);
+        setError('');
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isLiveBackend]);
 
   const handleCopyPath = (item: StorageItem) => {
     navigator.clipboard.writeText(item.path);
@@ -35,9 +59,43 @@ export const StorageView: React.FC = () => {
       <div className="pb-6 border-b border-[#262626]">
         <h1 className="text-2xl font-bold text-white tracking-tight font-sans">Depolama</h1>
         <p className="text-xs text-zinc-300 mt-1 font-sans">
-          Akson&apos;un kendi verilerini sakladığı dosyalar.
+          Uygulamaların saklanan klasörleri ve Akson&apos;un kendi dosyaları.
         </p>
       </div>
+
+      <section className="space-y-3 max-w-2xl" aria-label="Saklanan klasörler">
+        <h2 className="text-sm font-bold text-white">Saklanan klasörler</h2>
+        {!isLiveBackend ? (
+          <p className="text-xs text-zinc-300">Demo modu: backend bağlı olmadığı için saklanan klasörler okunamıyor.</p>
+        ) : error ? (
+          <p className="text-xs text-zinc-300">Saklanan klasörler alınamadı: {error}</p>
+        ) : !folders ? (
+          <p className="text-xs text-zinc-400">Yükleniyor…</p>
+        ) : folders.length === 0 ? (
+          <p className="text-xs text-zinc-300">
+            Henüz yok. Yeni Dağıtım ekranında, Gelişmiş ayarların altından saklanacak klasör ekleyebilirsin.
+          </p>
+        ) : (
+          folders.map((f) => (
+            <div key={f.volume} className="bg-[#0a0a0a] border border-[#262626] rounded-2xl p-4 flex items-start gap-3">
+              <FolderCheck className="w-4 h-4 mt-0.5 shrink-0 text-zinc-300" />
+              <div className="min-w-0 space-y-1">
+                <p className="text-sm text-white font-mono break-all">
+                  <span className="font-bold">{f.app}</span> {f.path}
+                </p>
+                <p className="text-xs text-zinc-300">
+                  {f.attached
+                    ? 'Güncellemede ve eski sürüme dönünce korunur.'
+                    : f.app_exists
+                    ? 'Eski sürüme dönünce uygulamadan ayrıldı, dosyaları duruyor. Geri bağlamak için klasörü yeniden dağıtırken yaz.'
+                    : 'Uygulama silinmiş, dosyaları duruyor. Aynı adla yeniden kurarsan geri gelir.'}
+                </p>
+                <p className="text-[12px] text-zinc-400 font-mono break-all">Docker volume: {f.volume}</p>
+              </div>
+            </div>
+          ))
+        )}
+      </section>
 
       <div className="space-y-3 max-w-2xl">
         {STORAGE_ITEMS.map((item) => (
@@ -77,7 +135,7 @@ export const StorageView: React.FC = () => {
         <div className="flex items-start gap-3 p-4 rounded-2xl border border-dashed border-[#262626] text-xs text-zinc-300 font-sans">
           <HardDrive className="w-4 h-4 mt-0.5 shrink-0 text-zinc-400" />
           <p>
-            Konteyner birimleri (Docker volume) henüz buradan okunmuyor. Bunları görmek için
+            Akson dışında açılmış Docker volume&apos;leri burada görünmez. Hepsini görmek için
             terminalde <span className="font-mono text-zinc-300">docker volume ls</span> kullanabilirsiniz.
           </p>
         </div>
