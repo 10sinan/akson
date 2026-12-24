@@ -218,7 +218,35 @@ func (s *Server) handleRollback(w http.ResponseWriter, r *http.Request) {
 
 	// Best effort: without it every current env var is carried over.
 	imageEnv, _ := s.docker.ImageEnv(ctx, in.Image)
-	s.streamDeployRun(w, r, rollbackRequest(in, *target, imageEnv))
+	req := rollbackRequest(in, *target, imageEnv)
+	// A folder added by the failed version may be what broke it: detach it, keeping its files.
+	req.DetachVolumes = s.unprovenVolumes(in)
+	s.streamDeployRun(w, r, req)
+}
+
+// unprovenVolumes returns the saved folders added by the deployment that created in, if
+// that deployment failed and the app has not run since. In any doubt it returns none.
+func (s *Server) unprovenVolumes(in *types.ContainerJSON) []string {
+	volumes := docker.UnprovenVolumes(in)
+	if len(volumes) == 0 || s.db == nil {
+		return nil
+	}
+	dep, err := s.db.GetDeployment(in.Config.Labels[LabelDeployID])
+	if err != nil || dep == nil || !neverRanAfter(in, dep) {
+		return nil
+	}
+	return volumes
+}
+
+// neverRanAfter reports whether dep failed and its container in ended with it. A deployment
+// can also be recorded as failed while its app keeps running, so the end time counts.
+func neverRanAfter(in *types.ContainerJSON, dep *db.Deployment) bool {
+	if dep.Status != "failed" || dep.CompletedAt == nil || in.ContainerJSONBase == nil || in.State == nil || in.State.Running {
+		return false
+	}
+	started, err1 := time.Parse(time.RFC3339Nano, in.State.StartedAt)
+	finished, err2 := time.Parse(time.RFC3339Nano, in.State.FinishedAt)
+	return err1 == nil && err2 == nil && !finished.Before(started) && !finished.After(*dep.CompletedAt)
 }
 
 // snapshotTag is the local tag that keeps the image of one deployment of app.

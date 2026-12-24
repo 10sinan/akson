@@ -98,6 +98,9 @@ func (s *Server) runDeploy(ctx context.Context, req DeployContainerRequest, emit
 	if err := validateEnvKeys(req.Env); err != nil {
 		return nil, &deployError{code: http.StatusBadRequest, msg: err.Error()}
 	}
+	if _, err := docker.NormalizePersistPaths(req.PersistPaths); err != nil {
+		return nil, &deployError{code: http.StatusBadRequest, msg: err.Error()}
+	}
 
 	if strings.TrimSpace(req.GitURL) != "" && strings.TrimSpace(req.Name) == "" {
 		base := filepath.Base(strings.TrimSuffix(strings.TrimSpace(req.GitURL), ".git"))
@@ -297,6 +300,11 @@ func (s *Server) runDeploy(ctx context.Context, req DeployContainerRequest, emit
 	}
 	d.step(StepStart, "running", req.Name)
 	applyDefaultPublishIP(req.Ports, s.effectivePublishIP())
+	if req.RollbackOf == "" {
+		if old, err := s.docker.InspectContainer(ctx, req.Name); err == nil {
+			req.CarryUnproven = s.unprovenVolumes(old)
+		}
+	}
 	result, err := s.docker.DeployContainer(ctx, req.DeployConfig)
 	if err != nil {
 		if !isGit {

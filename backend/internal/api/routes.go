@@ -70,6 +70,9 @@ func (s *Server) NewRouter() http.Handler {
 			r.Post("/stream", s.handleDeployStream)
 		})
 
+		// Folders kept across redeploys
+		r.Get("/saved-folders", s.handleListSavedFolders)
+
 		// Network & Proxy
 		r.Get("/system", s.handleSystemInfo)
 		r.Post("/system/prune-images", s.handlePruneImages)

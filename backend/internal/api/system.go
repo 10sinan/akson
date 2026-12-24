@@ -76,3 +76,19 @@ func (s *Server) handlePruneImages(w http.ResponseWriter, r *http.Request) {
 	}
 	respond(w, http.StatusOK, result)
 }
+
+// handleListSavedFolders lists the app folders that are kept across redeploys.
+func (s *Server) handleListSavedFolders(w http.ResponseWriter, r *http.Request) {
+	if s.docker == nil {
+		errorResponse(w, http.StatusServiceUnavailable, "Docker client is not configured")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	folders, err := s.docker.ListSavedFolders(ctx)
+	if err != nil {
+		errorResponse(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	respond(w, http.StatusOK, folders)
+}

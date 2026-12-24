@@ -114,7 +114,15 @@ func (c *Client) RestartContainer(ctx context.Context, containerID string, timeo
 }
 
 // RemoveContainer deletes a container. If force is true, running containers are stopped and removed.
+// An app with saved folders is stopped first, so it can finish writing. The folders are kept.
 func (c *Client) RemoveContainer(ctx context.Context, containerID string, force bool) error {
+	if force {
+		if in, err := c.cli.ContainerInspect(ctx, containerID); err == nil && hasSavedFolders(in) {
+			if err := c.StopContainer(ctx, containerID, nil); err != nil {
+				return err
+			}
+		}
+	}
 	err := c.cli.ContainerRemove(ctx, containerID, container.RemoveOptions{
 		Force: force,
 	})
