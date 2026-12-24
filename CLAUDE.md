@@ -43,6 +43,7 @@ Arka yüz: Go (chi, Docker Engine SDK, SQLite `modernc.org/sqlite`).
 - Uzun işlemler NDJSON akışıdır (`streamDeployRun`). Log ve istatistik SSE ile gelir.
 - Her dağıtım sonucu (başarılı ya da başarısız) `deployments` tablosuna yazılır.
 - Konteyner yeniden kurulurken `docker.ConfigFromInspect` + `docker.UserEnv` kullanılır. Ayarlar korunur, imajdan gelen ENV taşınmaz.
+- Saklanan klasörler (`docker/persist.go`) etiketli Docker volume'leridir, veritabanında tutulmaz. `DeployContainer` uygulamanın volume'lerini her kurulumda kendisi bağlar. Akson içinde veri olabilecek volume'ü silmez; eski sürüme dönüş, açılamamış sürümün eklediği klasörü yalnızca ayırır (`unprovenVolumes`).
 - Yalnızca `akson.managed=true` etiketli konteynerler değiştirilir veya silinir.
 - JSON alanları snake_case. `client.ts` tipleri Go etiketleriyle aynı adları kullanır.
 - Backend veya Docker yoksa arayüz demo moduna geçer. Arayüz değişiklikleri iki modda da çalışmalı.
