@@ -1,9 +1,10 @@
 package docker
 
 import (
-	"context"
 	"testing"
 	"time"
+
+	"github.com/docker/docker/api/types/container"
 )
 
 func TestParseLogLine(t *testing.T) {
@@ -34,31 +35,38 @@ func TestParseLogLine(t *testing.T) {
 }
 
 func TestLiveContainerLogs(t *testing.T) {
-	client, err := NewClient()
+	c, ctx := liveClient(t)
+	app := "akson-test-logs"
+	cleanApp(t, c, app)
+
+	// Its own container: other packages' tests remove theirs while this one runs.
+	created, err := c.cli.ContainerCreate(ctx, &container.Config{
+		Image:      liveImage,
+		Entrypoint: []string{"sh", "-c", "echo bir; echo iki; echo uc"},
+	}, nil, nil, nil, app)
 	if err != nil {
-		t.Skipf("Skipping live logs: %v", err)
+		t.Fatalf("create: %v", err)
 	}
-	defer client.Close()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	containers, err := client.ListContainers(ctx, false)
-	if err != nil || len(containers) == 0 {
-		t.Skipf("No running containers for live log test")
+	exited, waitErr := c.cli.ContainerWait(ctx, created.ID, container.WaitConditionNextExit)
+	if err := c.cli.ContainerStart(ctx, created.ID, container.StartOptions{}); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	select {
+	case <-exited:
+	case err := <-waitErr:
+		t.Fatalf("wait: %v", err)
 	}
 
-	target := containers[0]
-	entries, err := client.GetContainerLogs(ctx, target.ID, "10")
+	entries, err := c.GetContainerLogs(ctx, created.ID, "2")
 	if err != nil {
-		t.Fatalf("GetContainerLogs failed on %s: %v", target.ID[:12], err)
+		t.Fatalf("GetContainerLogs: %v", err)
 	}
-
-	t.Logf("Retrieved %d log lines from container %s (%s)", len(entries), target.Name, target.ID[:12])
-	for i, entry := range entries {
-		if i < 3 {
-			t.Logf("  [%s] [%s] %s", entry.Timestamp.Format("15:04:05"), entry.Stream, entry.Message)
+	if len(entries) != 2 || entries[0].Message != "iki" || entries[1].Message != "uc" {
+		t.Fatalf("got %+v, want the last two lines: iki, uc", entries)
+	}
+	for _, e := range entries {
+		if e.Stream != "stdout" {
+			t.Errorf("line %q came from %q, want stdout", e.Message, e.Stream)
 		}
 	}
 }
-
