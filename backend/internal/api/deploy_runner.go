@@ -62,7 +62,10 @@ type deployRun struct {
 
 func (d *deployRun) log(line string) {
 	d.logs = append(d.logs, line)
-	d.emit(DeployEvent{Type: "log", Line: line})
+	// omitempty would drop an empty "line" from the event, and the UI needs that field.
+	if line != "" {
+		d.emit(DeployEvent{Type: "log", Line: line})
+	}
 }
 
 func (d *deployRun) step(name, status, detail string) {
